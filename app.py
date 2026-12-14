@@ -1278,7 +1278,10 @@ function restoreBookingDraft() {
             ("$¤{Number(svc.price).toFixed(0)} · ¤{svc.duration_min} min",
              "Salon ¤{formatPrice(svc.price_at_shop ?? svc.price)} · Home ¤{formatPrice(svc.price_at_home ?? svc.price)} · ¤{svc.duration_min} min"),
         ]
-        for old, new in changes: js = js.replace(old, new)
+        for old, new in changes:
+            old = old.replace("¤{", chr(36) + "{")
+            new = new.replace("¤{", chr(36) + "{")
+            js = js.replace(old, new)
         js = js.replace("Salon price ($)", "Salon price (DZD)")
         js = js.replace("Home visit price ($)", "Home visit price (DZD)")
         js = js.replace("    state.confirmedBooking = res.booking;\n    state.step = 4;",
