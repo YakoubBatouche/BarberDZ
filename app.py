@@ -1694,6 +1694,170 @@ def patch_client_account_validation_and_hero_cue() -> None:
     logger.info("Applied standalone client registration validation and chair-only hero interaction with animated subtitle.")
 
 
+
+
+def patch_mobile_visit_cards_and_algerian_phone() -> None:
+    """Tighten visit cards for mobile and enforce local Algerian mobile numbers."""
+    server_file = APP_ROOT / "server.py"
+    if server_file.is_file():
+        server = server_file.read_text(encoding="utf-8")
+        old_register_validation = '''    digits_only = "".join(ch for ch in phone if ch.isdigit())
+    if len(digits_only) < 7 or len(digits_only) > 16:
+        return json_error("Please enter a valid phone number (7 to 16 digits).")'''
+        new_register_validation = '''    digits_only = "".join(ch for ch in phone if ch.isdigit())
+    if len(digits_only) != 10 or not digits_only.startswith("0") or phone != digits_only:
+        return json_error("Please enter a 10-digit Algerian mobile number starting with 0.")'''
+        if old_register_validation in server:
+            server=server.replace(old_register_validation,new_register_validation,1)
+
+        old_login_validation = '''    if not phone or not password:
+        return json_error("Phone number and password are required.")
+
+    with get_connection() as conn:'''
+        new_login_validation = '''    if not phone or not password:
+        return json_error("Phone number and password are required.")
+    if len(phone) != 10 or not phone.startswith("0") or not phone.isdigit():
+        return json_error("Please enter a 10-digit Algerian mobile number starting with 0.")
+
+    with get_connection() as conn:'''
+        if old_login_validation in server:
+            server=server.replace(old_login_validation,new_login_validation,1)
+        server_file.write_text(server,encoding="utf-8")
+
+    js_file = APP_ROOT / "static" / "js" / "app.js"
+    if js_file.is_file():
+        js=js_file.read_text(encoding="utf-8")
+
+        # Numeric keyboard and a hard ten-character browser limit on every client phone field.
+        js=js.replace(
+            'type="tel"',
+            'type="tel" inputmode="numeric" maxlength="10" pattern="0[0-9]{9}" title="Enter a 10-digit Algerian mobile number starting with 0"'
+        )
+
+        # Sanitize dynamically-created phone inputs too: strip punctuation, cap at ten,
+        # and insert the leading zero automatically while preserving the typing caret.
+        bind_marker="function bindGlobalEvents() {\n"
+        phone_listener='''function bindGlobalEvents() {
+  if (!document.documentElement.dataset.dzPhoneInputBound) {
+    document.documentElement.dataset.dzPhoneInputBound = 'true';
+    document.addEventListener('input', (event) => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement) || field.type !== 'tel') return;
+      const oldValue = field.value;
+      const oldCaret = field.selectionStart === null ? oldValue.length : field.selectionStart;
+      const digitsBeforeCaret = oldValue.slice(0, oldCaret).replace(/\\\\D/g, '').length;
+      let digits = oldValue.replace(/\\\\D/g, '').slice(0, 10);
+      const addLeadingZero = digits.length > 0 && digits[0] !== '0';
+      if (addLeadingZero) digits = '0' + digits.slice(0, 9);
+      if (field.value !== digits) {
+        field.value = digits;
+        const nextCaret = Math.min(digits.length, digitsBeforeCaret + (addLeadingZero ? 1 : 0));
+        try { field.setSelectionRange(nextCaret, nextCaret); } catch { /* unsupported input type */ }
+      }
+    });
+  }
+'''
+        if bind_marker in js and "dzPhoneInputBound" not in js:
+            js=js.replace(bind_marker,phone_listener,1)
+
+        # Green only when both exact Algerian numbers are valid and equal.
+        js=js.replace(
+            "a.length >= 7 && a === b",
+            "a.length === 10 && a.startsWith('0') && a === b"
+        )
+        js=js.replace(
+            "normalizedPhone(phone).length < 7 || normalizedPhone(phone) !== normalizedPhone(confirmPhone)",
+            "normalizedPhone(phone).length !== 10 || !normalizedPhone(phone).startsWith('0') || normalizedPhone(phone) !== normalizedPhone(confirmPhone)"
+        )
+        js_file.write_text(js,encoding="utf-8")
+
+    css_file = APP_ROOT / "static" / "css" / "styles.css"
+    if css_file.is_file():
+        css=css_file.read_text(encoding="utf-8")
+        marker="/* Refined mobile visit choices and Algerian phone input */"
+        if marker not in css:
+            css += '''
+
+/* Refined mobile visit choices and Algerian phone input */
+@media (max-width: 679px) {
+  .visit-mode-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin-top: 18px;
+  }
+  .visit-mode-card {
+    display: grid;
+    direction: rtl;
+    grid-template-columns: 52px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "icon title"
+      "icon description";
+    align-content: center;
+    align-items: center;
+    justify-items: stretch;
+    column-gap: 14px;
+    row-gap: 4px;
+    width: 100%;
+    min-width: 0;
+    min-height: 112px;
+    height: auto;
+    padding: 16px 18px;
+    border-radius: 17px;
+    text-align: right;
+    overflow: hidden;
+  }
+  .visit-mode-icon {
+    grid-area: icon;
+    width: 48px;
+    height: 48px;
+    min-width: 48px;
+    min-height: 48px;
+    margin: 0;
+    padding: 0;
+    place-self: center;
+    display: grid;
+    place-items: center;
+    border-radius: 14px;
+    line-height: 1;
+    font-size: 1.45rem;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .visit-mode-card strong {
+    grid-area: title;
+    display: block;
+    align-self: end;
+    justify-self: stretch;
+    margin: 0;
+    padding: 0;
+    text-align: right;
+    line-height: 1.55;
+    font-size: .96rem;
+  }
+  .visit-mode-card small {
+    grid-area: description;
+    display: block;
+    align-self: start;
+    justify-self: stretch;
+    margin: 0;
+    padding: 0;
+    text-align: right;
+    line-height: 1.65;
+    font-size: .78rem;
+    white-space: normal;
+  }
+  .visit-mode-card.selected {
+    border-color: var(--gold-soft);
+    background: linear-gradient(115deg, rgba(212,175,122,.12), rgba(212,175,122,.045));
+    box-shadow: 0 0 0 1px rgba(212,175,122,.15), 0 8px 22px rgba(0,0,0,.16);
+  }
+}
+'''
+            css_file.write_text(css,encoding="utf-8")
+    logger.info("Applied compact mobile visit choice cards and ten-digit Algerian mobile validation.")
+
+
 patch_database_bundle()
 patch_frontend_bundle()
 patch_arabic_styles()
@@ -1702,6 +1866,7 @@ patch_mobile_sheet_and_arabic_default()
 patch_final_customer_booking_ux()
 patch_registration_and_barber_dashboard_fixes()
 patch_client_account_validation_and_hero_cue()
+patch_mobile_visit_cards_and_algerian_phone()
 
 sys.path.insert(0, str(APP_ROOT))
 spec = importlib.util.spec_from_file_location("lumiere_application", APP_FILE)
