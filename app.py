@@ -530,6 +530,21 @@ def is_postgres() -> bool:
         db = db.replace(schema, schema + "\n        _ensure_visit_schema(conn)", 1)
     db = db.replace("if admin_phone and len(admin_password) >= 12:",
                     "if admin_phone and len(admin_password) >= 8:", 1)
+    existing_admin_marker = '        svc_count = conn.execute("SELECT COUNT(*) AS c FROM services").fetchone()["c"]'
+    existing_admin_update = '''        else:
+            admin_phone = os.environ.get("BARBER_ADMIN_PHONE", "").strip()
+            admin_password = os.environ.get("BARBER_ADMIN_PASSWORD", "")
+            admin_email = os.environ.get("BARBER_ADMIN_EMAIL", "").strip()
+            admin_name = os.environ.get("BARBER_ADMIN_NAME", "Barber Hacen").strip()
+            if admin_phone and len(admin_password) >= 8:
+                conn.execute(
+                    "UPDATE users SET phone = ?, email = ?, password_hash = ?, full_name = ? WHERE id = ?",
+                    (normalize_phone(admin_phone), admin_email, hash_password(admin_password), admin_name, barber["id"]),
+                )
+
+'''
+    if existing_admin_update.strip() not in db and existing_admin_marker in db:
+        db = db.replace(existing_admin_marker, existing_admin_update + existing_admin_marker, 1)
     seed_point = "        # Sample/demo users and bookings are only for local development and automated demos."
     backfill = '''        conn.execute("UPDATE services SET price_at_shop = price WHERE price_at_shop IS NULL")
         conn.execute("UPDATE services SET price_at_home = price WHERE price_at_home IS NULL")
