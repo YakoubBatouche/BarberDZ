@@ -1364,7 +1364,7 @@ def patch_registration_and_barber_dashboard_fixes() -> None:
             <span class="field-hint match-feedback" id="pw-strength-hint" role="status" aria-live="polite"></span>
           </div>
           <div class="field-group">'''
-        if "id=\\"pw-strength-hint\\"" not in js and old in js:
+if "pw-strength-hint" not in js and old in js:
             js = js.replace(old, new, 1)
         js = js.replace(
             "      if (!pw1.value) { pwStrength.textContent = ''; pwStrength.className = 'field-hint match-feedback'; }",
