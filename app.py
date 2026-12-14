@@ -1030,11 +1030,327 @@ body.locale-ar .sheet-body {
 
     logger.info("Applied fixed footer, mobile 16px inputs, live match feedback, and Arabic default.")
 
+
+
+def patch_final_customer_booking_ux() -> None:
+    app_file = APP_ROOT / "static" / "js" / "app.js"
+    if app_file.is_file():
+        js = app_file.read_text(encoding="utf-8")
+        js = js.replace(
+            "  visitStepComplete: false,\n  authMode: 'register', // 'register' | 'login'",
+            "  visitStepComplete: false,\n  customerFullName: '',\n  customerPhone: '',\n  confirmPhone: '',\n  customerEmail: '',\n  authMode: 'register', // 'register' | 'login'", 1
+        )
+        if "function formatPrice(value)" not in js:
+            js = js.replace("function showToast(message, isError = false) {",
+                "function formatPrice(value) { const amount = Number(value) || 0; return new Intl.NumberFormat(localeTag(), { maximumFractionDigits: 0 }).format(amount) + ' دج'; }\n\nfunction showToast(message, isError = false) {", 1)
+
+        draft = """const BOOKING_DRAFT_KEY = 'barberhacen_booking_draft_v1';
+function clearBookingDraft() {
+  try { sessionStorage.removeItem(BOOKING_DRAFT_KEY); } catch {}
+  state.customerFullName = ''; state.customerPhone = ''; state.confirmPhone = ''; state.customerEmail = '';
+}
+function persistBookingDraft() {
+  if (state.step === 4 || state.confirmedBooking) { try { sessionStorage.removeItem(BOOKING_DRAFT_KEY); } catch {} return; }
+  const hasProgress = Boolean(state.visitType || state.visitStepComplete || state.selectedDate || state.selectedTime ||
+    state.selectedServiceIds.length || state.step > 1 || state.customerFullName || state.customerPhone || state.confirmPhone || state.customerEmail);
+  try {
+    if (!hasProgress) { sessionStorage.removeItem(BOOKING_DRAFT_KEY); return; }
+    sessionStorage.setItem(BOOKING_DRAFT_KEY, JSON.stringify({
+      version: 1, step: state.step, visitType: state.visitType, visitAddress: state.visitAddress,
+      visitStepComplete: state.visitStepComplete, selectedDate: state.selectedDate, selectedTime: state.selectedTime,
+      selectedServiceIds: state.selectedServiceIds, authMode: state.authMode,
+      customerFullName: state.customerFullName, customerPhone: state.customerPhone,
+      confirmPhone: state.confirmPhone, customerEmail: state.customerEmail
+    }));
+  } catch {}
+}
+function restoreBookingDraft() {
+  try {
+    const raw = sessionStorage.getItem(BOOKING_DRAFT_KEY);
+    if (!raw) return false;
+    const d = JSON.parse(raw);
+    if (!d || d.version !== 1) return false;
+    state.step = Math.min(3, Math.max(1, Number(d.step) || 1));
+    state.visitType = ['salon', 'domicile'].includes(d.visitType) ? d.visitType : '';
+    state.visitAddress = String(d.visitAddress || '').slice(0, 500);
+    state.visitStepComplete = Boolean(d.visitStepComplete) || state.step > 1;
+    state.selectedDate = String(d.selectedDate || '');
+    state.selectedTime = String(d.selectedTime || '');
+    state.selectedServiceIds = Array.isArray(d.selectedServiceIds) ? d.selectedServiceIds.map(Number).filter(Number.isFinite) : [];
+    state.authMode = d.authMode === 'login' ? 'login' : 'register';
+    state.customerFullName = String(d.customerFullName || '');
+    state.customerPhone = String(d.customerPhone || '');
+    state.confirmPhone = String(d.confirmPhone || '');
+    state.customerEmail = String(d.customerEmail || '');
+    state.authError = ''; state.confirmedBooking = null; state.daySlots = [];
+    return Boolean(state.visitType || state.visitStepComplete || state.selectedDate || state.selectedTime ||
+      state.selectedServiceIds.length || state.step > 1 || state.customerFullName || state.customerPhone || state.confirmPhone || state.customerEmail);
+  } catch { return false; }
+}
+
+"""
+        if "const BOOKING_DRAFT_KEY = 'barberhacen_booking_draft_v1';" not in js:
+            js = js.replace("async function openBookingSheet() {", draft + "async function openBookingSheet() {", 1)
+        js = js.replace(
+            "  const startingNewBooking = !state.sheetOpen;\n  state.sheetOpen = true;\n  if (startingNewBooking) {",
+            "  const startingNewBooking = !state.sheetOpen;\n  const restoredDraft = startingNewBooking ? restoreBookingDraft() : false;\n  state.sheetOpen = true;\n  if (startingNewBooking && !restoredDraft) {", 1
+        )
+        js = js.replace("    state.visitStepComplete = false;\n    state.daySlots = [];",
+            "    state.visitStepComplete = false;\n    state.customerFullName = '';\n    state.customerPhone = '';\n    state.confirmPhone = '';\n    state.customerEmail = '';\n    state.daySlots = [];", 1)
+        js = js.replace("  if (startingNewBooking || state.services.length === 0) requests.push(loadServices());\n  await Promise.all(requests);",
+            """  if (startingNewBooking || state.services.length === 0) requests.push(loadServices());
+  if (state.step === 1 && state.selectedDate) {
+    requests.push(api.getSlots(state.selectedDate).then((res) => {
+      state.daySlots = res.slots || [];
+      if (state.sheetOpen && state.step === 1) renderSheet();
+    }).catch(() => { state.daySlots = []; }));
+  }
+  await Promise.all(requests);""", 1)
+        js = js.replace("function closeBookingSheet() {\n  state.sheetOpen = false;",
+            "function closeBookingSheet() {\n  persistBookingDraft();\n  state.sheetOpen = false;", 1)
+        js = js.replace("  state.selectedDate = dateStr;\n  state.selectedTime = '';\n  renderSheet();",
+            "  state.selectedDate = dateStr;\n  state.selectedTime = '';\n  persistBookingDraft();\n  renderSheet();", 1)
+        js = js.replace("      state.selectedTime = btn.dataset.time;\n      renderSheet();",
+            "      state.selectedTime = btn.dataset.time;\n      persistBookingDraft();\n      renderSheet();", 1)
+        js = js.replace("  document.getElementById('step1-next-btn').addEventListener('click', () => {\n    state.step = 2;\n    renderSheet();",
+            "  document.getElementById('step1-next-btn').addEventListener('click', () => {\n    state.step = 2;\n    persistBookingDraft();\n    renderSheet();", 1)
+        js = js.replace("      state.visitType = button.dataset.visitType;\n      renderSheet();",
+            "      state.visitType = button.dataset.visitType;\n      persistBookingDraft();\n      renderSheet();", 1)
+        js = js.replace("      state.visitAddress = addressInput.value;\n    });",
+            "      state.visitAddress = addressInput.value;\n      persistBookingDraft();\n    });", 1)
+        js = js.replace("    state.visitStepComplete = true;\n    state.step = 1;\n    renderSheet();",
+            "    state.visitStepComplete = true;\n    state.step = 1;\n    persistBookingDraft();\n    renderSheet();", 1)
+        js = js.replace("    state.visitStepComplete = false;\n    renderSheet();",
+            "    state.visitStepComplete = false;\n    persistBookingDraft();\n    renderSheet();", 1)
+        js = js.replace("      state.selectedServiceIds = [...state.selectedServiceIds, id];\n      }\n      renderSheet();",
+            "      state.selectedServiceIds = [...state.selectedServiceIds, id];\n      }\n      persistBookingDraft();\n      renderSheet();", 1)
+        js = js.replace(
+            "      state.step = 2;\n      renderSheet();\n    });\n  });\n\n  document.getElementById('step2-back-btn')",
+            "      state.step = 2;\n      persistBookingDraft();\n      renderSheet();\n    });\n  });\n\n  document.getElementById('step2-back-btn')", 1
+        )
+        js = js.replace(
+            "      state.step = 1;\n      renderSheet();\n    });\n  });\n\n  document.querySelectorAll('#services-list",
+            "      state.step = 1;\n      persistBookingDraft();\n      renderSheet();\n    });\n  });\n\n  document.querySelectorAll('#services-list", 1
+        )
+        js = js.replace(
+            "      state.step = 2;\n      renderSheet();\n    });\n  });\n\n  document.getElementById('book-now-btn')",
+            "      state.step = 2;\n      persistBookingDraft();\n      renderSheet();\n    });\n  });\n\n  document.getElementById('book-now-btn')", 1
+        )
+        js = js.replace("      state.step = 3;\n      state.authError = '';\n      renderSheet();",
+            "      state.step = 3;\n      state.authError = '';\n      persistBookingDraft();\n      renderSheet();", 1)
+
+        form_old = '      <form class="form-grid" id="register-form" novalidate>\n        <div class="field-row-2">'
+        form_new = """      <form class="form-grid" id="register-form" novalidate>
+        <div class="field-group">
+          <label class="field-label" for="reg-name">Full Name</label>
+          <input class="text-input" id="reg-name" type="text" value="¤{escapeHtml(state.customerFullName)}" placeholder="Enter your full name" autocomplete="name" maxlength="100" required />
+        </div>
+        <div class="field-row-2">"""
+        if form_old in js: js = js.replace(form_old, form_new, 1)
+        js = js.replace('<input class="text-input" id="reg-phone" type="tel" placeholder="e.g. 0612345678" autocomplete="tel" required />',
+            '<input class="text-input" id="reg-phone" type="tel" value="¤{escapeHtml(state.customerPhone)}" placeholder="e.g. 0612345678" autocomplete="tel" required />', 1)
+        js = js.replace('<input class="text-input" id="reg-phone-confirm" type="tel" placeholder="Re-enter phone number" autocomplete="off" required />',
+            '<input class="text-input" id="reg-phone-confirm" type="tel" value="¤{escapeHtml(state.confirmPhone)}" placeholder="Re-enter phone number" autocomplete="off" required />', 1)
+        js = js.replace('<input class="text-input" id="reg-email" type="email" placeholder="you@example.com" autocomplete="email" />',
+            '<input class="text-input" id="reg-email" type="email" value="¤{escapeHtml(state.customerEmail)}" placeholder="you@example.com" autocomplete="email" />', 1)
+        js = js.replace('<input class="text-input" id="login-phone" type="tel" placeholder="Enter your phone number" autocomplete="tel" required />',
+            '<input class="text-input" id="login-phone" type="tel" value="¤{escapeHtml(state.customerPhone)}" placeholder="Enter your phone number" autocomplete="tel" required />', 1)
+        js = js.replace('<span class="field-hint" id="phone-match-hint" role="status" aria-live="polite"></span>',
+            '<span class="field-hint match-feedback" id="phone-match-hint" role="status" aria-live="polite"></span>', 1)
+        js = js.replace('<span class="field-hint" id="pw-match-hint" role="status" aria-live="polite"></span>',
+            '<span class="field-hint match-feedback" id="pw-match-hint" role="status" aria-live="polite"></span>', 1)
+        eye_old = """              <button type="button" class="pw-toggle-btn" data-toggle-pw="reg-pw" aria-label="Show password">¤{UI_ICONS.eye}</button>
+            </div>
+          </div>
+          <div class="field-group">"""
+        eye_new = """              <button type="button" class="pw-toggle-btn" data-toggle-pw="reg-pw" aria-label="Show password">¤{UI_ICONS.eye}</button>
+            </div>
+            <span class="field-hint match-feedback" id="pw-strength-hint" role="status" aria-live="polite"></span>
+          </div>
+          <div class="field-group">"""
+        if eye_old in js: js = js.replace(eye_old, eye_new, 1)
+
+        old_listeners = """    p1.addEventListener('input', checkPhoneMatch);
+    p2.addEventListener('input', checkPhoneMatch);
+    pw1.addEventListener('input', checkPwMatch);
+    pw2.addEventListener('input', checkPwMatch);
+
+    document.getElementById('auth-submit-btn').addEventListener('click', handleRegisterAndBook);"""
+        new_listeners = """    const pwStrength = document.getElementById('pw-strength-hint');
+    const nameInput = document.getElementById('reg-name');
+    const emailInput = document.getElementById('reg-email');
+    const saveRegistrationFields = () => {
+      state.customerFullName = nameInput.value.trim();
+      state.customerPhone = p1.value.trim();
+      state.confirmPhone = p2.value.trim();
+      state.customerEmail = emailInput.value.trim();
+      persistBookingDraft();
+    };
+    const showPhoneMatch = () => {
+      const a = p1.value.replace(/\\D/g, '');
+      const b = p2.value.replace(/\\D/g, '');
+      if (!b) {
+        p2.classList.remove('valid', 'invalid');
+        pHint.textContent = a ? 'Re-enter phone number to confirm.' : '';
+        pHint.className = 'field-hint match-feedback';
+      } else if (a.length >= 7 && a === b) {
+        p2.classList.add('valid'); p2.classList.remove('invalid');
+        pHint.textContent = 'Phone numbers match';
+        pHint.className = 'field-hint match-feedback ok';
+      } else {
+        p2.classList.add('invalid'); p2.classList.remove('valid');
+        pHint.textContent = 'Phone numbers do not match';
+        pHint.className = 'field-hint match-feedback error';
+      }
+    };
+    const showPasswordMatch = () => {
+      if (!pw1.value) { pwStrength.textContent = ''; pwStrength.className = 'field-hint match-feedback'; }
+      else if (pw1.value.length < 4) {
+        pwStrength.textContent = 'Use at least 4 characters';
+        pwStrength.className = 'field-hint match-feedback error';
+      } else {
+        pwStrength.textContent = 'Password length looks good';
+        pwStrength.className = 'field-hint match-feedback ok';
+      }
+      if (!pw2.value) {
+        pw2.classList.remove('valid', 'invalid');
+        pwHint.textContent = pw1.value ? 'Re-enter your password to confirm.' : '';
+        pwHint.className = 'field-hint match-feedback';
+      } else if (pw1.value === pw2.value) {
+        pw2.classList.add('valid'); pw2.classList.remove('invalid');
+        pwHint.textContent = 'Passwords match';
+        pwHint.className = 'field-hint match-feedback ok';
+      } else {
+        pw2.classList.add('invalid'); pw2.classList.remove('valid');
+        pwHint.textContent = 'Passwords do not match';
+        pwHint.className = 'field-hint match-feedback error';
+      }
+    };
+    [nameInput, p1, p2, emailInput].forEach((el) => el.addEventListener('input', saveRegistrationFields));
+    p1.addEventListener('input', showPhoneMatch);
+    p2.addEventListener('input', showPhoneMatch);
+    pw1.addEventListener('input', showPasswordMatch);
+    pw2.addEventListener('input', showPasswordMatch);
+    showPhoneMatch();
+    showPasswordMatch();
+    document.getElementById('auth-submit-btn').addEventListener('click', handleRegisterAndBook);"""
+        if old_listeners in js: js = js.replace(old_listeners, new_listeners, 1)
+
+        login_listener_old = """  } else {
+    document.getElementById('auth-submit-btn').addEventListener('click', handleLoginAndBook);
+  }
+}"""
+        login_listener_new = """  } else {
+    const loginPhoneInput = document.getElementById('login-phone');
+    loginPhoneInput.addEventListener('input', () => {
+      state.customerPhone = loginPhoneInput.value.trim();
+      persistBookingDraft();
+    });
+    document.getElementById('auth-submit-btn').addEventListener('click', handleLoginAndBook);
+  }
+}"""
+        if login_listener_old in js: js = js.replace(login_listener_old, login_listener_new, 1)
+
+        js = js.replace("    state.authMode = 'register';\n    state.authError = '';\n    renderSheet();",
+            "    state.authMode = 'register';\n    state.authError = '';\n    persistBookingDraft();\n    renderSheet();", 1)
+        js = js.replace("    state.authMode = 'login';\n    state.authError = '';\n    renderSheet();",
+            "    state.authMode = 'login';\n    state.authError = '';\n    persistBookingDraft();\n    renderSheet();", 1)
+
+        js = js.replace("  const phone = document.getElementById('reg-phone').value.trim();",
+            "  const full_name = document.getElementById('reg-name').value.trim();\n  const phone = document.getElementById('reg-phone').value.trim();", 1)
+        js = js.replace(
+            "  const confirm_password = document.getElementById('reg-pw-confirm').value;\n\n  state.authError = '';",
+            "  const confirm_password = document.getElementById('reg-pw-confirm').value;\n  state.customerFullName = full_name; state.customerPhone = phone; state.confirmPhone = confirm_phone; state.customerEmail = email;\n  if (!full_name) { state.authError = 'Please enter your full name.'; state.isSubmitting = false; renderSheet(); return; }\n  persistBookingDraft();\n\n  state.authError = '';",
+            1
+        )
+        js = js.replace("    const res = await api.register({\n      phone,",
+            "    const res = await api.register({\n      full_name,\n      phone,", 1)
+        js = js.replace(
+            "  const phone = document.getElementById('login-phone').value.trim();\n  const password = document.getElementById('login-pw').value;",
+            "  const phone = document.getElementById('login-phone').value.trim();\n  const password = document.getElementById('login-pw').value;\n  state.customerPhone = phone;\n  persistBookingDraft();", 1
+        )
+
+        changes = [
+            ("$¤{getServicePrice(svc).toFixed(0)}", "¤{formatPrice(getServicePrice(svc))}"),
+            ("$¤{totalPrice.toFixed(0)}", "¤{formatPrice(totalPrice)}"),
+            ("$¤{Number(b.total_price).toFixed(0)}", "¤{formatPrice(b.total_price)}"),
+            ("$¤{Number(s.price).toFixed(0)}", "¤{formatPrice(s.price)}"),
+            ("$¤{Number(svc.price).toFixed(0)} · ¤{svc.duration_min} min",
+             "Salon ¤{formatPrice(svc.price_at_shop ?? svc.price)} · Home ¤{formatPrice(svc.price_at_home ?? svc.price)} · ¤{svc.duration_min} min"),
+        ]
+        for old, new in changes: js = js.replace(old, new)
+        js = js.replace("Salon price ($)", "Salon price (DZD)")
+        js = js.replace("Home visit price ($)", "Home visit price (DZD)")
+        js = js.replace("    state.confirmedBooking = res.booking;\n    state.step = 4;",
+            "    state.confirmedBooking = res.booking;\n    state.step = 4;\n    clearBookingDraft();", 1)
+        js = js.replace("    state.selectedDate = '';\n    state.selectedTime = '';\n    state.selectedServiceIds = [];\n    closeBookingSheet();",
+            "    state.selectedDate = '';\n    state.selectedTime = '';\n    state.selectedServiceIds = [];\n    clearBookingDraft();\n    closeBookingSheet();", 1)
+        js = js.replace("¤{", chr(36) + "{")
+        app_file.write_text(js, encoding="utf-8")
+
+    i18n_file = APP_ROOT / "static" / "js" / "i18n.js"
+    if i18n_file.is_file():
+        i18n = i18n_file.read_text(encoding="utf-8")
+        lines = [
+            "  'Full Name': ['Nom complet', 'الاسم الكامل'],",
+            "  'Enter your full name': ['Saisissez votre nom complet', 'أدخل اسمك الكامل'],",
+            "  'Please enter your full name.': ['Veuillez saisir votre nom complet.', 'يرجى إدخال اسمك الكامل.'],",
+            "  'Re-enter phone number to confirm.': ['Saisissez à nouveau le numéro pour confirmer.', 'أعد إدخال رقم الهاتف للتأكيد.'],",
+            "  'Password length looks good': ['Longueur du mot de passe correcte', 'طول كلمة المرور مناسب'],",
+            "  'Use at least 4 characters': ['Utilisez au moins 4 caractères', 'استخدم 4 أحرف على الأقل'],",
+            "  'Re-enter your password to confirm.': ['Saisissez à nouveau votre mot de passe pour confirmer.', 'أعد إدخال كلمة المرور للتأكيد.'],",
+            "  'Salon price (DZD)': ['Tarif au salon (DZD)', 'السعر في الصالون (دج)'],",
+            "  'Home visit price (DZD)': ['Tarif à domicile (DZD)', 'السعر في المنزل (دج)'],",
+        ]
+        if "const PHRASES = {" in i18n:
+            missing = [line for line in lines if ("'" + line.split("'")[1] + "':") not in i18n]
+            if missing: i18n = i18n.replace("const PHRASES = {", "const PHRASES = {\n" + "\n".join(missing), 1)
+            i18n_file.write_text(i18n, encoding="utf-8")
+
+    css_file = APP_ROOT / "static" / "css" / "styles.css"
+    if css_file.is_file():
+        css = css_file.read_text(encoding="utf-8")
+        marker = "/* Final booking UX: DZD, RTL actions, clear validation, and mobile touch targets */"
+        if marker not in css:
+            css += '''
+
+/* Final booking UX: DZD, RTL actions, clear validation, and mobile touch targets */
+.match-feedback { display:block !important; width:100%; min-height:1.5em; margin-top:6px; font-size:.8rem; font-weight:650; line-height:1.65; text-align:start; }
+.match-feedback.error { color:#ff8585 !important; }
+.match-feedback.ok { color:#71d7a2 !important; }
+.match-feedback:not(.error):not(.ok) { color:var(--text-muted); }
+#register-form .field-group { gap:6px; }
+#register-form .field-row-2 { align-items:start; }
+#register-form .field-row-2 .field-group { min-width:0; }
+.service-price,.footer-total-value,.ticket-row strong { font-variant-numeric:tabular-nums; }
+.service-card,.visit-mode-card,.slot-btn,.cal-day,.sheet-footer .btn,.auth-tab { -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+.sheet-footer .btn { min-height:48px; border-radius:13px; }
+html[dir="rtl"] .sheet-footer .footer-actions,body.locale-ar .sheet-footer .footer-actions {
+  direction:ltr !important; justify-content:flex-start !important; margin-left:0 !important; margin-right:auto !important; width:100%;
+}
+html[dir="rtl"] .sheet-footer .footer-actions .btn,body.locale-ar .sheet-footer .footer-actions .btn { direction:rtl; text-align:center; }
+html[dir="rtl"] #step1-next-btn,body.locale-ar #step1-next-btn { direction:rtl; flex-direction:row; gap:10px; }
+html[dir="rtl"] #step1-next-btn svg,body.locale-ar #step1-next-btn svg { transform:scaleX(-1); }
+html[dir="rtl"] #step1-next-btn span,body.locale-ar #step1-next-btn span { direction:rtl; }
+@media (max-width:679px) {
+  #register-form .field-row-2 { grid-template-columns:minmax(0,1fr); gap:14px; }
+  #register-form .field-group { gap:7px; }
+  #register-form .text-input,#register-form .input-wrap { width:100%; min-width:0; }
+  .match-feedback { font-size:.82rem; min-height:1.6em; }
+  .sheet-footer .footer-actions { gap:10px; flex-wrap:wrap; }
+  .sheet-footer .footer-actions .btn { min-width:112px; min-height:48px; padding:9px 16px; }
+}
+'''
+            css_file.write_text(css, encoding="utf-8")
+    logger.info("Applied full-name registration, visible password checks, RTL footer actions, DZD prices, and resumable drafts.")
+
+
 patch_database_bundle()
 patch_frontend_bundle()
 patch_arabic_styles()
 patch_barber_hacen_features()
 patch_mobile_sheet_and_arabic_default()
+patch_final_customer_booking_ux()
 
 sys.path.insert(0, str(APP_ROOT))
 spec = importlib.util.spec_from_file_location("lumiere_application", APP_FILE)
