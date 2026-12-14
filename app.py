@@ -1348,12 +1348,164 @@ html[dir="rtl"] #step1-next-btn span,body.locale-ar #step1-next-btn span { direc
     logger.info("Applied full-name registration, visible password checks, RTL footer actions, DZD prices, and resumable drafts.")
 
 
+
+
+def patch_registration_and_barber_dashboard_fixes() -> None:
+    app_file = APP_ROOT / "static" / "js" / "app.js"
+    if app_file.is_file():
+        js = app_file.read_text(encoding="utf-8")
+        # This missing DOM node previously threw before the form submit handler was attached.
+        old = '''              <button type="button" class="pw-toggle-btn" data-toggle-pw="reg-pw" aria-label="Show password">${UI_ICONS.eye}</button>
+            </div>
+          </div>
+          <div class="field-group">'''
+        new = '''              <button type="button" class="pw-toggle-btn" data-toggle-pw="reg-pw" aria-label="Show password">${UI_ICONS.eye}</button>
+            </div>
+            <span class="field-hint match-feedback" id="pw-strength-hint" role="status" aria-live="polite"></span>
+          </div>
+          <div class="field-group">'''
+        if "id=\\"pw-strength-hint\\"" not in js and old in js:
+            js = js.replace(old, new, 1)
+        js = js.replace(
+            "      if (!pw1.value) { pwStrength.textContent = ''; pwStrength.className = 'field-hint match-feedback'; }",
+            "      if (!pw1.value) { if (pwStrength) { pwStrength.textContent = ''; pwStrength.className = 'field-hint match-feedback'; } }", 1
+        )
+        js = js.replace(
+            "        pwStrength.textContent = 'Use at least 4 characters';\n        pwStrength.className = 'field-hint match-feedback error';",
+            "        if (pwStrength) { pwStrength.textContent = 'Use at least 4 characters'; pwStrength.className = 'field-hint match-feedback error'; }", 1
+        )
+        js = js.replace(
+            "        pwStrength.textContent = 'Password length looks good';\n        pwStrength.className = 'field-hint match-feedback ok';",
+            "        if (pwStrength) { pwStrength.textContent = 'Password length looks good'; pwStrength.className = 'field-hint match-feedback ok'; }", 1
+        )
+        old_meta = '''          <div class="barber-client-meta">
+            <span class="phone-highlight">${escapeHtml(b.client_phone)}</span>'''
+        new_meta = '''          <div class="barber-client-meta">
+            <strong class="barber-client-name">${escapeHtml(b.client_name || 'Client')}</strong>
+            <span class="phone-highlight">${escapeHtml(b.client_phone)}</span>'''
+        if old_meta in js:
+            js = js.replace(old_meta, new_meta, 1)
+        app_file.write_text(js, encoding="utf-8")
+
+    i18n_file = APP_ROOT / "static" / "js" / "i18n.js"
+    if i18n_file.is_file():
+        i18n = i18n_file.read_text(encoding="utf-8")
+        lines = [
+            "  'Phone Number': ['Numéro de téléphone', 'رقم الهاتف'],",
+            "  'Confirm Phone Number': ['Confirmer le numéro', 'تأكيد رقم الهاتف'],",
+            "  'Email Address': ['Adresse e-mail', 'البريد الإلكتروني'],",
+            "  'Optional': ['Facultatif', 'اختياري'],",
+            "  'Password': ['Mot de passe', 'كلمة المرور'],",
+            "  'Confirm Password': ['Confirmer le mot de passe', 'تأكيد كلمة المرور'],",
+            "  'Enter your full name': ['Saisissez votre nom complet', 'أدخل اسمك الكامل'],",
+            "  'Your name': ['Votre nom', 'اسمك'],",
+            "  'Re-enter phone number': ['Saisissez à nouveau le numéro', 'أعد إدخال رقم الهاتف'],",
+            "  'Re-enter password': ['Saisissez à nouveau le mot de passe', 'أعد إدخال كلمة المرور'],",
+            "  'Min. 4 characters': ['4 caractères minimum', '4 أحرف على الأقل'],",
+            "  'Phone numbers match': ['Les numéros correspondent', 'رقما الهاتف متطابقان'],",
+            "  'Phone numbers do not match': ['Les numéros ne correspondent pas', 'رقما الهاتف غير متطابقين'],",
+            "  'Passwords match': ['Les mots de passe correspondent', 'كلمتا المرور متطابقتان'],",
+            "  'Passwords do not match': ['Les mots de passe ne correspondent pas', 'كلمتا المرور غير متطابقتين'],",
+            "  'Password length looks good': ['Longueur du mot de passe correcte', 'طول كلمة المرور مناسب'],",
+            "  'Use at least 4 characters': ['Utilisez au moins 4 caractères', 'استخدم 4 أحرف على الأقل'],",
+            "  'Re-enter your password to confirm.': ['Saisissez à nouveau le mot de passe pour confirmer.', 'أعد إدخال كلمة المرور للتأكيد.'],",
+            "  'Barber Studio Admin Login': ['Connexion administrateur', 'تسجيل دخول الحلاق'],",
+            "  'Barber Access Portal': ['Portail barbier', 'بوابة الحلاق'],",
+            "  'Sign in with your barber credentials to manage appointments, call clients, send notes, and customize services.': ['Connectez-vous pour gérer les rendez-vous et les services.', 'سجّل الدخول لإدارة المواعيد والاتصال بالعملاء وإرسال الملاحظات وتخصيص الخدمات.'],",
+            "  'Barber Phone or ID': ['Téléphone ou identifiant du barbier', 'رقم هاتف الحلاق أو المعرّف'],",
+            "  'Admin Password': ['Mot de passe administrateur', 'كلمة مرور الإدارة'],",
+            "  'Enter your barber phone or ID': ['Saisissez le téléphone ou identifiant', 'أدخل رقم هاتف الحلاق أو المعرّف'],",
+            "  'Enter barber password': ['Saisissez le mot de passe barbier', 'أدخل كلمة مرور الحلاق'],",
+            "  'Enter Barber Dashboard': ['Accéder au tableau de bord', 'الدخول إلى لوحة التحكم'],",
+            "  'Welcome back to the Barber Studio.': ['Bon retour au salon.', 'مرحباً بعودتك إلى صالون الحلاقة.'],",
+            "  'LUMIÈRE · Barber Command Center': ['LUMIÈRE · Centre de gestion', 'Barber Hacen · مركز إدارة الحلاق'],",
+            "  'Today\\'s Sessions': ['Rendez-vous du jour', 'مواعيد اليوم'],",
+            "  'Upcoming Confirmed': ['Confirmés à venir', 'المواعيد القادمة المؤكدة'],",
+            "  'Active Services': ['Services actifs', 'الخدمات النشطة'],",
+            "  'Booked Sessions': ['Rendez-vous réservés', 'الحجوزات'],",
+            "  'Services Menu': ['Menu des services', 'قائمة الخدمات'],",
+            "  'Closed Days': ['Jours fermés', 'أيام الإغلاق'],",
+            "  'Upcoming': ['À venir', 'القادمة'],",
+            "  'Today': ['Aujourd’hui', 'اليوم'],",
+            "  'All': ['Tout', 'الكل'],",
+            "  'Cancelled': ['Annulé', 'ملغى'],",
+            "  'Cancelled by Barber': ['Annulé par le barbier', 'ألغاه الحلاق'],",
+            "  'Cancelled by Client': ['Annulé par le client', 'ألغاه العميل'],",
+            "  'Confirmed': ['Confirmé', 'مؤكد'],",
+            "  'Completed': ['Terminé', 'مكتمل'],",
+            "  'Search phone, ref, service...': ['Rechercher téléphone, référence, service…', 'ابحث بالهاتف أو المرجع أو الخدمة...'],",
+            "  'No bookings match this filter.': ['Aucune réservation ne correspond au filtre.', 'لا توجد حجوزات مطابقة لهذا التصفية.'],",
+            "  'Home visit': ['À domicile', 'زيارة منزلية'],",
+            "  'At the salon': ['Au salon', 'في الصالون'],",
+            "  'Note Sent to Client': ['Note envoyée au client', 'ملاحظة مرسلة إلى العميل'],",
+            "  'Call Client': ['Appeler le client', 'اتصل بالعميل'],",
+            "  'Copy #': ['Copier le numéro', 'نسخ الرقم'],",
+            "  'Mark Done': ['Marquer comme terminé', 'تحديد كمكتمل'],",
+            "  'Cancel & Put Note': ['Annuler et ajouter une note', 'إلغاء وإضافة ملاحظة'],",
+            "  'Edit Note': ['Modifier la note', 'تعديل الملاحظة'],",
+            "  'Cancel Booking & Notify Client': ['Annuler et informer le client', 'إلغاء الحجز وإبلاغ العميل'],",
+            "  'Update Barber Note': ['Modifier la note du barbier', 'تحديث ملاحظة الحلاق'],",
+            "  'Note sent to client\\'s booking list': ['Note dans les réservations du client', 'ملاحظة في قائمة حجوزات العميل'],",
+            "  'Write a clear message for the client...': ['Écrivez un message clair au client…', 'اكتب رسالة واضحة للعميل...'],",
+            "  'Confirm Cancel & Send Note': ['Confirmer l’annulation et envoyer la note', 'تأكيد الإلغاء وإرسال الملاحظة'],",
+            "  'Save Note': ['Enregistrer la note', 'حفظ الملاحظة'],",
+            "  'Tap any date below to close or reopen the studio for that day.': ['Touchez une date pour fermer ou rouvrir le salon.', 'اضغط على أي تاريخ لإغلاق الصالون أو إعادة فتحه.'],",
+            "  'Closed': ['Fermé', 'مغلق'],",
+            "  'Full': ['Complet', 'ممتلئ'],",
+            "  'open': ['disponible', 'متاح'],",
+            "  'New Studio Service': ['Nouveau service', 'خدمة جديدة'],",
+            "  'Edit Service': ['Modifier le service', 'تعديل الخدمة'],",
+            "  'Service Name': ['Nom du service', 'اسم الخدمة'],",
+            "  'Description': ['Description', 'الوصف'],",
+            "  'Salon price (DZD)': ['Tarif au salon (DZD)', 'السعر في الصالون (دج)'],",
+            "  'Home visit price (DZD)': ['Tarif à domicile (DZD)', 'السعر في المنزل (دج)'],",
+            "  'Duration (min)': ['Durée (min)', 'المدة (دقيقة)'],",
+            "  'Icon': ['Icône', 'الأيقونة'],",
+            "  'Save Changes': ['Enregistrer les modifications', 'حفظ التغييرات'],",
+            "  'Create Service': ['Créer le service', 'إنشاء الخدمة'],",
+            "  'Add Service': ['Ajouter un service', 'إضافة خدمة'],",
+            "  'Service updated.': ['Service mis à jour.', 'تم تحديث الخدمة.'],",
+            "  'New service added.': ['Nouveau service ajouté.', 'تمت إضافة خدمة جديدة.'],",
+            "  'Service removed.': ['Service supprimé.', 'تم حذف الخدمة.'],",
+            "  'Service hidden from booking menu.': ['Service masqué du menu.', 'تم إخفاء الخدمة من قائمة الحجز.'],",
+            "  'Service activated.': ['Service activé.', 'تم تفعيل الخدمة.'],",
+            "  'Session marked as completed.': ['Rendez-vous marqué comme terminé.', 'تم تحديد الموعد كمكتمل.'],",
+        ]
+        anchor = "const PHRASES = {"
+        if anchor in i18n:
+            missing = []
+            for line in lines:
+                key = line.split("':", 1)[0].strip()
+                if key not in i18n:
+                    missing.append(line)
+            if missing:
+                i18n = i18n.replace(anchor, anchor + "\n" + "\n".join(missing), 1)
+            i18n_file.write_text(i18n, encoding="utf-8")
+
+    css_file = APP_ROOT / "static" / "css" / "styles.css"
+    if css_file.is_file():
+        css = css_file.read_text(encoding="utf-8")
+        marker = "/* Registration feedback and barber client name */"
+        if marker not in css:
+            css += '''
+
+/* Registration feedback and barber client name */
+#register-form .match-feedback,
+#client-register-form .field-hint { display:block; min-height:1.5em; width:100%; margin-top:6px; font-size:.8rem; font-weight:650; line-height:1.6; }
+#register-form #pw-strength-hint { display:block !important; }
+.barber-client-name { display:block; margin-bottom:4px; color:var(--text-primary); font-size:.95rem; font-weight:700; line-height:1.5; }
+'''
+            css_file.write_text(css, encoding="utf-8")
+    logger.info("Fixed password hint rendering, customer registration labels, barber client names, and Arabic dashboard translations.")
+
+
 patch_database_bundle()
 patch_frontend_bundle()
 patch_arabic_styles()
 patch_barber_hacen_features()
 patch_mobile_sheet_and_arabic_default()
 patch_final_customer_booking_ux()
+patch_registration_and_barber_dashboard_fixes()
 
 sys.path.insert(0, str(APP_ROOT))
 spec = importlib.util.spec_from_file_location("lumiere_application", APP_FILE)
