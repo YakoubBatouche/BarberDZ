@@ -897,6 +897,138 @@ body.locale-ar input[type="tel"],body.locale-ar input[type="email"] { direction:
     logger.info("Applied Barber Hacen home-visit selection, prices, branding, and Arabic mobile fixes.")
 
 
+
+
+def patch_mobile_sheet_and_arabic_default() -> None:
+    """Keep the booking actions fixed, prevent iOS input zoom, and default to Arabic."""
+    css_file = APP_ROOT / "static" / "css" / "styles.css"
+    if css_file.is_file():
+        css = css_file.read_text(encoding="utf-8")
+        css_marker = "/* Fixed booking footer, mobile no-zoom, and Arabic default */"
+        if css_marker not in css:
+            css += '''
+
+/* Fixed booking footer, mobile no-zoom, and Arabic default */
+/* The sheet itself must never become the scrolling region. Only its body scrolls. */
+.booking-sheet,
+body.locale-ar .booking-sheet {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden !important;
+  min-height: 0;
+}
+.sheet-handle-row,
+.sheet-header {
+  flex: 0 0 auto;
+}
+.sheet-body,
+body.locale-ar .sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto !important;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.sheet-footer {
+  position: relative;
+  z-index: 20;
+  flex: 0 0 auto;
+  width: 100%;
+  margin-top: auto;
+  background: rgba(14, 17, 24, 0.97);
+  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.22);
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+.field-hint.error,
+.field-hint.ok {
+  display: block;
+  min-height: 1.35em;
+  margin-top: 5px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  line-height: 1.6;
+}
+.field-hint.error { color: #ff8585; }
+.field-hint.ok { color: #71d7a2; }
+
+@media (max-width: 679px) {
+  /* iOS Safari zooms focused controls below 16px. Keep editable controls at 16px. */
+  .text-input,
+  .text-area,
+  input[type="text"],
+  input[type="tel"],
+  input[type="email"],
+  input[type="password"],
+  input[type="number"],
+  input[type="search"],
+  select {
+    font-size: 16px !important;
+  }
+  .sheet-footer {
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+  .sheet-footer .footer-actions {
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .sheet-footer .btn {
+    min-height: 46px;
+    height: auto;
+  }
+}
+'''
+            css_file.write_text(css, encoding="utf-8")
+
+    i18n_file = APP_ROOT / "static" / "js" / "i18n.js"
+    if i18n_file.is_file():
+        i18n = i18n_file.read_text(encoding="utf-8")
+        i18n = i18n.replace("let activeLocale = 'en';", "let activeLocale = 'ar';", 1)
+        i18n = i18n.replace(
+            "return ['en', 'fr', 'ar'].includes(stored) ? stored : 'en';",
+            "return ['en', 'fr', 'ar'].includes(stored) ? stored : 'ar';",
+            1,
+        )
+        i18n = i18n.replace("return 'en';", "return 'ar';", 1)
+        i18n_file.write_text(i18n, encoding="utf-8")
+
+    app_file = APP_ROOT / "static" / "js" / "app.js"
+    if app_file.is_file():
+        js = app_file.read_text(encoding="utf-8")
+        js = js.replace(
+            '<span class="field-hint" id="phone-match-hint"></span>',
+            '<span class="field-hint" id="phone-match-hint" role="status" aria-live="polite"></span>',
+            1,
+        )
+        js = js.replace(
+            '<span class="field-hint" id="pw-match-hint"></span>',
+            '<span class="field-hint" id="pw-match-hint" role="status" aria-live="polite"></span>',
+            1,
+        )
+        old_phone_check = '''    const checkPhoneMatch = () => {
+      const a = p1.value.replace(/\\\\s+/g, '');
+      const b = p2.value.replace(/\\\\s+/g, '');
+      if (!b) {
+        p2.classList.remove('valid', 'invalid');
+        pHint.textContent = '';
+        pHint.className = 'field-hint';
+      } else if (a === b) {'''
+        new_phone_check = '''    const checkPhoneMatch = () => {
+      const a = p1.value.replace(/\\\\D/g, '');
+      const b = p2.value.replace(/\\\\D/g, '');
+      if (!b) {
+        p2.classList.remove('valid', 'invalid');
+        pHint.textContent = '';
+        pHint.className = 'field-hint';
+      } else if (a.length > 0 && a === b) {'''
+        if old_phone_check in js:
+            js = js.replace(old_phone_check, new_phone_check, 1)
+        app_file.write_text(js, encoding="utf-8")
+
+    logger.info("Applied fixed footer, mobile 16px inputs, live match feedback, and Arabic default.")
+
+patch_mobile_sheet_and_arabic_default()
+
 patch_database_bundle()
 patch_frontend_bundle()
 patch_arabic_styles()
