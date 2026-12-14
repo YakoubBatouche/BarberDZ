@@ -1023,6 +1023,9 @@ body.locale-ar .sheet-body {
       } else if (a.length > 0 && a === b) {'''
         if old_phone_check in js:
             js = js.replace(old_phone_check, new_phone_check, 1)
+        # Normalize phone input to digits only (spaces, dashes, and plus signs are ignored).
+        js = js.replace("const a = p1.value.replace(/\\\\s+/g, '');", "const a = p1.value.replace(/\\D/g, '');")
+        js = js.replace("const b = p2.value.replace(/\\\\s+/g, '');", "const b = p2.value.replace(/\\D/g, '');")
         app_file.write_text(js, encoding="utf-8")
 
     logger.info("Applied fixed footer, mobile 16px inputs, live match feedback, and Arabic default.")
