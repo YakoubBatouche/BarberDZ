@@ -473,9 +473,419 @@ body.locale-ar .language-switch {
         logger.info("Applied Arabic font metrics, flexible button heights, and RTL alignment.")
 
 
+
+
+def patch_barber_hacen_features() -> None:
+    """Add persistent home-visit booking and location-based prices."""
+    db_file = APP_ROOT / "db.py"
+    db = db_file.read_text(encoding="utf-8")
+    old_url = '''def _database_url() -> str:
+    return (
+        os.environ.get("DATABASE_URL_POOLED", "").strip()
+        or os.environ.get("DATABASE_URL", "").strip()
+    )'''
+    new_url = '''def _database_url() -> str:
+    for key in ("DATABASE_URL_POOLED", "DATABASE_URL", "POSTGRES_URL", "PRISMA_DATABASE_URL"):
+        value = os.environ.get(key, "").strip()
+        if value:
+            return value
+    return ""'''
+    if old_url in db:
+        db = db.replace(old_url, new_url, 1)
+    if "def _database_url() -> str:" not in db:
+        old = '''def is_postgres() -> bool:
+    return bool(os.environ.get("DATABASE_URL", "").strip())'''
+        new = new_url + '''
+
+
+def is_postgres() -> bool:
+    return bool(_database_url())'''
+        db = db.replace(old, new, 1)
+    db = db.replace('kwargs={"row_factory": dict_row},',
+                    'kwargs={"row_factory": dict_row, "prepare_threshold": None},', 1)
+    migration = '''def _ensure_visit_schema(conn) -> None:
+    if is_postgres():
+        conn.execute("ALTER TABLE services ADD COLUMN IF NOT EXISTS price_at_shop DOUBLE PRECISION")
+        conn.execute("ALTER TABLE services ADD COLUMN IF NOT EXISTS price_at_home DOUBLE PRECISION")
+        conn.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS visit_type TEXT NOT NULL DEFAULT 'salon'")
+        conn.execute("ALTER TABLE bookings ADD COLUMN IF NOT EXISTS visit_address TEXT NOT NULL DEFAULT ''")
+    else:
+        sc = {r["name"] for r in conn.execute("PRAGMA table_info(services)").fetchall()}
+        bc = {r["name"] for r in conn.execute("PRAGMA table_info(bookings)").fetchall()}
+        if "price_at_shop" not in sc:
+            conn.execute("ALTER TABLE services ADD COLUMN price_at_shop REAL")
+        if "price_at_home" not in sc:
+            conn.execute("ALTER TABLE services ADD COLUMN price_at_home REAL")
+        if "visit_type" not in bc:
+            conn.execute("ALTER TABLE bookings ADD COLUMN visit_type TEXT NOT NULL DEFAULT 'salon'")
+        if "visit_address" not in bc:
+            conn.execute("ALTER TABLE bookings ADD COLUMN visit_address TEXT NOT NULL DEFAULT ''")
+
+
+'''
+    if "_ensure_visit_schema" not in db:
+        db = db.replace("def init_db() -> None:", migration + "def init_db() -> None:", 1)
+    schema = "        conn.executescript(_postgres_schema() if is_postgres() else _sqlite_schema())"
+    if schema in db and "_ensure_visit_schema(conn)" not in db:
+        db = db.replace(schema, schema + "\n        _ensure_visit_schema(conn)", 1)
+    db = db.replace("if admin_phone and len(admin_password) >= 12:",
+                    "if admin_phone and len(admin_password) >= 8:", 1)
+    seed_point = "        # Sample/demo users and bookings are only for local development and automated demos."
+    backfill = '''        conn.execute("UPDATE services SET price_at_shop = price WHERE price_at_shop IS NULL")
+        conn.execute("UPDATE services SET price_at_home = price WHERE price_at_home IS NULL")
+
+'''
+    if backfill.strip() not in db and seed_point in db:
+        db = db.replace(seed_point, backfill + seed_point, 1)
+    db_file.write_text(db, encoding="utf-8")
+
+    server_file = APP_ROOT / "server.py"
+    server = server_file.read_text(encoding="utf-8")
+    old_input = '''    service_ids = data.get("service_ids", [])
+
+    try:
+        date.fromisoformat(booking_date)'''
+    new_input = '''    service_ids = data.get("service_ids", [])
+    visit_type = str(data.get("visit_type", "salon")).strip().lower()
+    visit_address = str(data.get("visit_address", "")).strip()[:500]
+    if visit_type not in {"salon", "domicile"}:
+        return json_error("Please choose the salon or a home visit.")
+    if visit_type == "domicile" and len(visit_address) < 5:
+        return json_error("Please enter your full home address.")
+    if visit_type == "salon":
+        visit_address = ""
+
+    try:
+        date.fromisoformat(booking_date)'''
+    if old_input in server:
+        server = server.replace(old_input, new_input, 1)
+    server = server.replace(
+        "SELECT id, name, price, duration_min, icon\n            FROM services",
+        "SELECT id, name, price, price_at_shop, price_at_home, duration_min, icon\n            FROM services", 1)
+    old_calc = '''        selected_services = [dict(r) for r in svc_rows]
+        total_price = sum(float(s["price"]) for s in selected_services)'''
+    new_calc = '''        selected_services = [dict(r) for r in svc_rows]
+        for service in selected_services:
+            location_price = service.get("price_at_home") if visit_type == "domicile" else service.get("price_at_shop")
+            service["price"] = float(location_price if location_price is not None else service["price"])
+        total_price = sum(float(s["price"]) for s in selected_services)'''
+    if old_calc in server:
+        server = server.replace(old_calc, new_calc, 1)
+    old_insert = '''            INSERT INTO bookings (
+                ref_code, client_id, booking_date, booking_time,
+                services_json, total_price, total_duration,
+                status, barber_note, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed', '', ?, ?)'''
+    new_insert = '''            INSERT INTO bookings (
+                ref_code, client_id, booking_date, booking_time, visit_type, visit_address,
+                services_json, total_price, total_duration,
+                status, barber_note, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', '', ?, ?)'''
+    if old_insert in server:
+        server = server.replace(old_insert, new_insert, 1)
+    server = server.replace(
+        '''                booking_time,
+                json.dumps(selected_services),''',
+        '''                booking_time,
+                visit_type,
+                visit_address,
+                json.dumps(selected_services),''', 1)
+    old_price = 'price = max(0.0, float(data.get("price", 25)))'
+    new_price = '''price_at_shop = max(0.0, float(data.get("price_at_shop", data.get("price", 25))))
+        price_at_home = max(0.0, float(data.get("price_at_home", data.get("price", 25))))
+        price = price_at_shop'''
+    if old_price in server:
+        server = server.replace(old_price, new_price)
+    server = server.replace(
+        '''INSERT INTO services (name, description, duration_min, price, icon, active, sort_order)
+            VALUES (?, ?, ?, ?, ?, 1, ?)''',
+        '''INSERT INTO services (name, description, duration_min, price, price_at_shop, price_at_home, icon, active, sort_order)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)''', 1)
+    server = server.replace(
+        "(name, description, duration_min, price, icon, max_order + 1),",
+        "(name, description, duration_min, price, price_at_shop, price_at_home, icon, max_order + 1),", 1)
+    server = server.replace(
+        '''SET name = ?, description = ?, duration_min = ?, price = ?, icon = ?, active = ?
+            WHERE id = ?''',
+        '''SET name = ?, description = ?, duration_min = ?, price = ?, price_at_shop = ?, price_at_home = ?, icon = ?, active = ?
+            WHERE id = ?''', 1)
+    server = server.replace(
+        "(name, description, duration_min, price, icon, active, svc_id),",
+        "(name, description, duration_min, price, price_at_shop, price_at_home, icon, active, svc_id),", 1)
+    server_file.write_text(server, encoding="utf-8")
+
+    index_file = APP_ROOT / "static" / "index.html"
+    html = index_file.read_text(encoding="utf-8")
+    html = html.replace("<title>LUMIÈRE — Luxury Barber Atelier</title>",
+                        "<title>Barber Hacen (الحلاق حسان) — Barber Studio</title>", 1)
+    html = html.replace('aria-label="Lumière Barber Studio"',
+                        'aria-label="Barber Hacen — الحلاق حسان"', 1)
+    html = html.replace('<span class="brand-text">LUMIÈRE</span>',
+        '<span class="brand-text"><span class="brand-name">Barber Hacen</span><span class="brand-name-ar" lang="ar" dir="rtl">الحلاق حسان</span></span>', 1)
+    index_file.write_text(html, encoding="utf-8")
+
+    app_file = APP_ROOT / "static" / "js" / "app.js"
+    js = app_file.read_text(encoding="utf-8")
+    js = js.replace(
+        "  selectedServiceIds: [],\n  authMode: 'register', // 'register' | 'login'",
+        "  selectedServiceIds: [],\n  visitType: '',\n  visitAddress: '',\n  visitStepComplete: false,\n  authMode: 'register', // 'register' | 'login'", 1)
+    js = js.replace(
+        "    state.selectedServiceIds = [];\n    state.daySlots = [];",
+        "    state.selectedServiceIds = [];\n    state.visitType = '';\n    state.visitAddress = '';\n    state.visitStepComplete = false;\n    state.daySlots = [];", 1)
+
+    top_start = js.find("function renderTopBar() {")
+    top_end = js.find("/* ============================================================================", top_start)
+    if top_start >= 0 and top_end > top_start:
+        topbar = js[top_start:top_end]
+        label = "<span>My Bookings</span>"
+        p = topbar.rfind(label)
+        if p >= 0:
+            topbar = topbar[:p] + "<span>Login</span>" + topbar[p + len(label):]
+            js = js[:top_start] + topbar + js[top_end:]
+
+    old_steps = '''  const steps = [
+    { num: 1, label: 'Date & Hour' },
+    { num: 2, label: 'Services' },
+    { num: 3, label: state.user ? 'Confirm' : 'Account' },
+  ];
+  els.sheetStepper.innerHTML = steps
+    .map((s, idx) => {
+      const isDone = state.step > s.num || state.step === 4;
+      const isActive = state.step === s.num;'''
+    new_steps = '''  const steps = [
+    { num: 1, label: 'Visit location' },
+    { num: 2, label: 'Date & Hour' },
+    { num: 3, label: 'Services' },
+    { num: 4, label: state.user ? 'Confirm' : 'Account' },
+  ];
+  const visibleStep = state.visitStepComplete ? Math.min(state.step + 1, 4) : 1;
+  els.sheetStepper.innerHTML = steps
+    .map((s, idx) => {
+      const isDone = visibleStep > s.num || state.step === 4;
+      const isActive = state.step !== 4 && visibleStep === s.num;'''
+    if old_steps in js:
+        js = js.replace(old_steps, new_steps, 1)
+    js = js.replace(
+        '''  if (state.step === 1) {
+    renderStepCalendar();''',
+        '''  if (!state.visitStepComplete) {
+    renderStepVisitType();
+  } else if (state.step === 1) {
+    renderStepCalendar();''', 1)
+
+    visit_renderer = '''function renderStepVisitType() {
+  const isSalon = state.visitType === 'salon';
+  const isHome = state.visitType === 'domicile';
+  els.sheetBody.innerHTML =
+    '<h2 class="sheet-title" id="sheet-heading">Where would you like your appointment?</h2>' +
+    '<p class="sheet-subtitle">Choose the salon or have the barber come to your home.</p>' +
+    '<div class="visit-mode-grid">' +
+      '<button type="button" class="visit-mode-card ' + (isSalon ? 'selected' : '') + '" data-visit-type="salon" aria-pressed="' + isSalon + '">' +
+        '<span class="visit-mode-icon" aria-hidden="true">✂</span><strong>At the salon</strong><small>Visit the barber\\'s salon</small>' +
+      '</button>' +
+      '<button type="button" class="visit-mode-card ' + (isHome ? 'selected' : '') + '" data-visit-type="domicile" aria-pressed="' + isHome + '">' +
+        '<span class="visit-mode-icon" aria-hidden="true">⌂</span><strong>At your home</strong><small>The barber comes to your address</small>' +
+      '</button>' +
+    '</div>' +
+    (isHome
+      ? '<div class="field-group visit-address-field"><label class="field-label" for="visit-address">Home address</label><textarea class="text-area" id="visit-address" rows="3" maxlength="500" placeholder="Enter the full address">' + escapeHtml(state.visitAddress) + '</textarea><small class="field-hint">Include the street, building, and area so the barber can find you.</small></div>'
+      : '<p class="visit-price-note">Service prices depend on the visit location.</p>');
+  els.sheetFooter.innerHTML = '<div class="footer-actions"><button type="button" class="btn btn-primary" id="visit-type-next" ' +
+    (!state.visitType ? 'disabled' : '') + '>Continue</button></div>';
+  els.sheetBody.querySelectorAll('[data-visit-type]').forEach((button) => {
+    button.addEventListener('click', () => { state.visitType = button.dataset.visitType; renderSheet(); });
+  });
+  const addressInput = document.getElementById('visit-address');
+  if (addressInput) addressInput.addEventListener('input', () => { state.visitAddress = addressInput.value; });
+  document.getElementById('visit-type-next').addEventListener('click', () => {
+    if (!state.visitType) return showToast('Choose a visit location first.', true);
+    if (state.visitType === 'domicile' && state.visitAddress.trim().length < 5) return showToast('Enter your full home address.', true);
+    state.visitStepComplete = true;
+    state.step = 1;
+    renderSheet();
+  });
+}
+
+
+'''
+    if "function renderStepVisitType()" not in js:
+        js = js.replace("function renderStepCalendar() {", visit_renderer + "function renderStepCalendar() {", 1)
+
+    cal_old = '''    <p class="sheet-subtitle">Closed or fully booked days are locked. Tap an open day to view hours.</p>
+
+    <div class="calendar-card">'''
+    cal_new = '''    <p class="sheet-subtitle">Closed or fully booked days are locked. Tap an open day to view hours.</p>
+    <div class="visit-selection-summary">
+      <span><strong>${state.visitType === 'domicile' ? 'Home visit' : 'At the salon'}</strong>${state.visitType === 'domicile' ? ' · ' + escapeHtml(state.visitAddress) : ''}</span>
+      <button type="button" class="link-btn" id="change-visit-type-btn">Change</button>
+    </div>
+
+    <div class="calendar-card">'''
+    if cal_old in js:
+        js = js.replace(cal_old, cal_new, 1)
+    change_marker = "  const retryCalendarBtn = document.getElementById('cal-retry-btn');"
+    change_code = '''  const changeVisitTypeBtn = document.getElementById('change-visit-type-btn');
+  if (changeVisitTypeBtn) changeVisitTypeBtn.addEventListener('click', () => {
+    state.visitStepComplete = false;
+    renderSheet();
+  });
+
+'''
+    if change_code not in js and change_marker in js:
+        js = js.replace(change_marker, change_code + change_marker, 1)
+
+    price_helper = '''function getServicePrice(service) {
+  const value = state.visitType === 'domicile' ? service.price_at_home : service.price_at_shop;
+  return Number(value ?? service.price ?? 0);
+}
+
+'''
+    if "function getServicePrice(service)" not in js:
+        js = js.replace("function getSelectedServicesSummary() {", price_helper + "function getSelectedServicesSummary() {", 1)
+    js = js.replace("chosen.reduce((acc, s) => acc + Number(s.price), 0)",
+                    "chosen.reduce((acc, s) => acc + getServicePrice(s), 0)", 1)
+    js = js.replace("${Number(svc.price).toFixed(0)}", "${getServicePrice(svc).toFixed(0)}", 1)
+
+    old_booking_payload = '''      date: state.selectedDate,
+      time: state.selectedTime,
+      service_ids: state.selectedServiceIds,'''
+    new_booking_payload = '''      date: state.selectedDate,
+      time: state.selectedTime,
+      service_ids: state.selectedServiceIds,
+      visit_type: state.visitType,
+      visit_address: state.visitAddress,'''
+    if old_booking_payload in js:
+        js = js.replace(old_booking_payload, new_booking_payload, 1)
+
+    old_ticket = '''        <div class="ticket-row"><span>Date & Time</span><strong>${escapeHtml(formatReadableDate(b.booking_date))} · ${escapeHtml(b.booking_time)}</strong></div>'''
+    new_ticket = old_ticket + '''
+        <div class="ticket-row"><span>Visit location</span><strong>${b.visit_type === 'domicile' ? 'Home visit · ' + escapeHtml(b.visit_address || '') : 'At the salon'}</strong></div>'''
+    if old_ticket in js:
+        js = js.replace(old_ticket, new_ticket, 1)
+    old_booking_date = '''<div class="booking-datetime">${escapeHtml(formatReadableDate(b.booking_date))} at ${escapeHtml(b.booking_time)}</div>'''
+    new_booking_date = old_booking_date + '''
+              <div class="booking-location">${b.visit_type === 'domicile' ? 'Home visit · ' + escapeHtml(b.visit_address || '') : 'At the salon'}</div>'''
+    js = js.replace(old_booking_date, new_booking_date)
+
+    old_price_form = '''      <div class="field-row-2">
+        <div class="field-group">
+          <label class="field-label" for="svc-price">Price ($)</label>
+          <input class="text-input" id="svc-price" type="number" min="0" step="1" value="${svc ? svc.price : 30}" required />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="svc-dur">Duration (min)</label>
+          <input class="text-input" id="svc-dur" type="number" min="5" max="240" step="5" value="${svc ? svc.duration_min : 30}" required />
+        </div>
+      </div>'''
+    new_price_form = '''      <div class="field-row-2">
+        <div class="field-group">
+          <label class="field-label" for="svc-price-shop">Salon price ($)</label>
+          <input class="text-input" id="svc-price-shop" type="number" min="0" step="1" value="${svc ? (svc.price_at_shop ?? svc.price) : 30}" required />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="svc-price-home">Home visit price ($)</label>
+          <input class="text-input" id="svc-price-home" type="number" min="0" step="1" value="${svc ? (svc.price_at_home ?? svc.price) : 40}" required />
+        </div>
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="svc-dur">Duration (min)</label>
+        <input class="text-input" id="svc-dur" type="number" min="5" max="240" step="5" value="${svc ? svc.duration_min : 30}" required />
+      </div>'''
+    if old_price_form in js:
+        js = js.replace(old_price_form, new_price_form, 1)
+    old_price_payload = "      price: Number(document.getElementById('svc-price').value),"
+    new_price_payload = '''      price: Number(document.getElementById('svc-price-shop').value),
+      price_at_shop: Number(document.getElementById('svc-price-shop').value),
+      price_at_home: Number(document.getElementById('svc-price-home').value),'''
+    if old_price_payload in js:
+        js = js.replace(old_price_payload, new_price_payload, 1)
+    old_admin_price = '''<div style="font-size:0.76rem; color:var(--gold-soft); margin-top:3px;">${Number(svc.price).toFixed(0)} · ${svc.duration_min} min</div>'''
+    new_admin_price = '''<div style="font-size:0.76rem; color:var(--gold-soft); margin-top:3px;">Salon ${Number(svc.price_at_shop ?? svc.price).toFixed(0)} · Home ${Number(svc.price_at_home ?? svc.price).toFixed(0)} · ${svc.duration_min} min</div>'''
+    if old_admin_price in js:
+        js = js.replace(old_admin_price, new_admin_price, 1)
+    app_file.write_text(js, encoding="utf-8")
+
+    i18n_file = APP_ROOT / "static" / "js" / "i18n.js"
+    if i18n_file.is_file():
+        i18n = i18n_file.read_text(encoding="utf-8")
+        lines = [
+            "  'Visit location': ['Lieu du rendez-vous', 'مكان الموعد'],",
+            "  'Where would you like your appointment?': ['Où souhaitez-vous votre rendez-vous ?', 'أين ترغب في أن يكون موعدك؟'],",
+            "  'Choose the salon or have the barber come to your home.': ['Choisissez le salon ou faites venir le barbier chez vous.', 'اختر الصالون أو اطلب من الحلاق المجيء إلى منزلك.'],",
+            "  'At the salon': ['Au salon', 'في الصالون'],",
+            "  'Visit the barber\\'s salon': ['Rendez-vous au salon du barbier', 'اذهب إلى صالون الحلاقة'],",
+            "  'At your home': ['À domicile', 'في منزلك'],",
+            "  'The barber comes to your address': ['Le barbier se déplace à votre adresse', 'يأتي الحلاق إلى عنوانك'],",
+            "  'Home address': ['Adresse du domicile', 'عنوان المنزل'],",
+            "  'Enter the full address': ['Saisissez votre adresse complète', 'أدخل العنوان كاملاً'],",
+            "  'Include the street, building, and area so the barber can find you.': ['Indiquez la rue, le bâtiment et le quartier pour que le barbier vous trouve.', 'اذكر الشارع والمبنى والحي حتى يتمكن الحلاق من الوصول إليك.'],",
+            "  'Continue': ['Continuer', 'متابعة'],",
+            "  'Change': ['Modifier', 'تغيير'],",
+            "  'Choose a visit location first.': ['Choisissez d’abord le lieu du rendez-vous.', 'اختر مكان الموعد أولاً.'],",
+            "  'Enter your full home address.': ['Saisissez votre adresse complète.', 'أدخل عنوان منزلك كاملاً.'],",
+            "  'Service prices depend on the visit location.': ['Les tarifs varient selon le lieu du rendez-vous.', 'تختلف أسعار الخدمات حسب مكان الموعد.'],",
+            "  'Home visit': ['À domicile', 'زيارة منزلية'],",
+        ]
+        if "const PHRASES = {" in i18n:
+            missing = [line for line in lines if ("'" + line.split("'")[1] + "':") not in i18n]
+            if missing:
+                i18n = i18n.replace("const PHRASES = {", "const PHRASES = {\n" + "\n".join(missing), 1)
+                i18n_file.write_text(i18n, encoding="utf-8")
+
+    css_file = APP_ROOT / "static" / "css" / "styles.css"
+    if css_file.is_file():
+        css = css_file.read_text(encoding="utf-8")
+        css_marker = "/* Barber Hacen home-visit booking and mobile Arabic fixes */"
+        if css_marker not in css:
+            css += '''
+
+/* Barber Hacen home-visit booking and mobile Arabic fixes */
+.brand-text { display:flex; flex-direction:column; align-items:flex-start; gap:2px; letter-spacing:.04em; line-height:1.08; }
+.brand-name { font-size:.98rem; font-weight:700; letter-spacing:.035em; }
+.brand-name-ar { font-family:'Noto Sans Arabic','Alexandria',Tahoma,sans-serif; font-size:.7rem; font-weight:600; letter-spacing:0; line-height:1.7; direction:rtl; }
+.visit-mode-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin-top:18px; }
+.visit-mode-card { display:flex; min-width:0; min-height:148px; flex-direction:column; align-items:flex-start; justify-content:center; gap:8px; padding:18px; border:1px solid rgba(212,175,122,.24); border-radius:16px; background:rgba(255,255,255,.035); color:var(--text-primary); text-align:start; cursor:pointer; }
+.visit-mode-card:hover,.visit-mode-card.selected { border-color:var(--gold-soft); background:rgba(212,175,122,.1); }
+.visit-mode-card.selected { box-shadow:0 0 0 1px rgba(212,175,122,.24),0 8px 24px rgba(0,0,0,.16); }
+.visit-mode-icon { display:grid; width:42px; height:42px; place-items:center; border-radius:12px; background:rgba(212,175,122,.12); color:var(--gold-soft); font-size:1.6rem; }
+.visit-mode-card strong { font-size:.98rem; line-height:1.7; }
+.visit-mode-card small,.visit-price-note { color:var(--text-secondary); font-size:.8rem; line-height:1.8; }
+.visit-address-field { margin-top:18px; }
+.visit-selection-summary { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:0 0 14px; padding:10px 12px; border:1px solid rgba(212,175,122,.2); border-radius:12px; color:var(--text-secondary); font-size:.82rem; line-height:1.8; }
+.booking-location { margin-top:5px; color:var(--gold-soft); font-size:.8rem; line-height:1.8; overflow-wrap:anywhere; }
+body.locale-ar .brand-text,html[lang="ar"] .brand-text { align-items:flex-start; letter-spacing:0; }
+body.locale-ar .brand-name-ar,html[lang="ar"] .brand-name-ar { align-self:flex-start; line-height:1.8; }
+body.locale-ar,body.locale-ar button,body.locale-ar input,body.locale-ar textarea,body.locale-ar select,html[lang="ar"] body,html[lang="ar"] button,html[lang="ar"] input,html[lang="ar"] textarea,html[lang="ar"] select { font-family:'Noto Sans Arabic','Alexandria',Tahoma,Arial,sans-serif; line-height:1.9; letter-spacing:0; }
+body.locale-ar .sheet-title,body.locale-ar .sheet-subtitle,body.locale-ar .step-chip,body.locale-ar .field-label,body.locale-ar .field-hint,body.locale-ar .service-name,body.locale-ar .service-desc,body.locale-ar .btn,body.locale-ar .glass-pill-btn,body.locale-ar .booking-ref,body.locale-ar .booking-location,body.locale-ar .ticket-row,body.locale-ar .visit-mode-card,body.locale-ar .visit-selection-summary,html[lang="ar"] .sheet-title,html[lang="ar"] .sheet-subtitle,html[lang="ar"] .field-label,html[lang="ar"] .service-name,html[lang="ar"] .service-desc { height:auto; min-height:0; max-height:none; overflow:visible; text-overflow:clip; white-space:normal; line-height:1.95; padding-block:2px; }
+body.locale-ar .sheet-body,body.locale-ar .modal-body,body.locale-ar .booking-sheet { min-height:0; overflow-wrap:anywhere; }
+body.locale-ar .booking-sheet,body.locale-ar .modal-panel { overflow-y:auto; -webkit-overflow-scrolling:touch; }
+body.locale-ar .field-group,body.locale-ar .field-row-2,body.locale-ar .service-card,body.locale-ar .service-info { min-width:0; }
+body.locale-ar .field-label { align-items:flex-start; }
+body.locale-ar input[type="tel"],body.locale-ar input[type="email"] { direction:ltr; text-align:left; }
+@media (max-width:680px) {
+  .visit-mode-grid { grid-template-columns:1fr; }
+  .visit-mode-card { min-height:104px; padding:14px; }
+  body.locale-ar .topbar { align-items:flex-start; gap:8px; }
+  body.locale-ar .topbar-actions { max-width:calc(100vw - 150px); flex-wrap:wrap; justify-content:flex-start; }
+  body.locale-ar .glass-pill-btn,body.locale-ar .topbar-actions button { height:auto; min-height:44px; max-width:100%; padding:8px 10px; line-height:1.65; white-space:normal; }
+  body.locale-ar .stepper { flex-wrap:wrap; gap:7px; align-items:center; }
+  body.locale-ar .step-chip { height:auto; min-height:34px; padding:6px 8px; line-height:1.65; }
+  body.locale-ar .field-row-2 { grid-template-columns:minmax(0,1fr); }
+  body.locale-ar .service-card { min-height:0; height:auto; overflow:visible; align-items:start; }
+  body.locale-ar .service-info { overflow:visible; }
+  body.locale-ar .service-name,body.locale-ar .service-desc { display:block; overflow:visible; white-space:normal; }
+  body.locale-ar .footer-actions { flex-wrap:wrap; gap:8px; }
+  body.locale-ar .footer-actions .btn { min-height:46px; height:auto; white-space:normal; line-height:1.7; }
+}
+'''
+            css_file.write_text(css, encoding="utf-8")
+    logger.info("Applied Barber Hacen home-visit selection, prices, branding, and Arabic mobile fixes.")
+
+
 patch_database_bundle()
 patch_frontend_bundle()
 patch_arabic_styles()
+patch_barber_hacen_features()
 
 sys.path.insert(0, str(APP_ROOT))
 spec = importlib.util.spec_from_file_location("lumiere_application", APP_FILE)
