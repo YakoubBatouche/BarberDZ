@@ -1499,6 +1499,201 @@ def patch_registration_and_barber_dashboard_fixes() -> None:
     logger.info("Fixed password hint rendering, customer registration labels, barber client names, and Arabic dashboard translations.")
 
 
+
+
+def patch_client_account_validation_and_hero_cue() -> None:
+    app_file = APP_ROOT / "static" / "js" / "app.js"
+    if app_file.is_file():
+        js = app_file.read_text(encoding="utf-8")
+
+        old_phone_confirm = """            '<input class="text-input" id="cl-phone-confirm" type="tel" placeholder="Re-enter phone number" autocomplete="off" required />' +
+            '</div>' +"""
+        new_phone_confirm = """            '<input class="text-input" id="cl-phone-confirm" type="tel" placeholder="Re-enter phone number" autocomplete="off" required />' +
+            '<span class="field-hint match-feedback" id="cl-phone-match-hint" role="status" aria-live="polite"></span>' +
+            '</div>' +"""
+        if 'id="cl-phone-match-hint"' not in js and old_phone_confirm in js:
+            js = js.replace(old_phone_confirm, new_phone_confirm, 1)
+
+        old_password = """              '<div class="input-wrap"><input class="text-input has-toggle" id="cl-pw" type="password" minlength="4" autocomplete="new-password" placeholder="Choose a password" required /><button type="button" class="pw-toggle-btn" data-toggle-pw="cl-pw">' + UI_ICONS.eye + '</button></div>' +
+            '</div>' +"""
+        new_password = """              '<div class="input-wrap"><input class="text-input has-toggle" id="cl-pw" type="password" minlength="4" autocomplete="new-password" placeholder="Choose a password" required /><button type="button" class="pw-toggle-btn" data-toggle-pw="cl-pw">' + UI_ICONS.eye + '</button></div>' +
+              '<span class="field-hint match-feedback" id="cl-pw-strength-hint" role="status" aria-live="polite"></span>' +
+            '</div>' +"""
+        if 'id="cl-pw-strength-hint"' not in js and old_password in js:
+            js = js.replace(old_password, new_password, 1)
+
+        old_confirm_password = """              '<div class="input-wrap"><input class="text-input has-toggle" id="cl-pw-confirm" type="password" minlength="4" autocomplete="new-password" placeholder="Confirm your password" required /><button type="button" class="pw-toggle-btn" data-toggle-pw="cl-pw-confirm">' + UI_ICONS.eye + '</button></div>' +
+            '</div>' +"""
+        new_confirm_password = """              '<div class="input-wrap"><input class="text-input has-toggle" id="cl-pw-confirm" type="password" minlength="4" autocomplete="new-password" placeholder="Confirm your password" required /><button type="button" class="pw-toggle-btn" data-toggle-pw="cl-pw-confirm">' + UI_ICONS.eye + '</button></div>' +
+              '<span class="field-hint match-feedback" id="cl-pw-match-hint" role="status" aria-live="polite"></span>' +
+            '</div>' +"""
+        if 'id="cl-pw-match-hint"' not in js and old_confirm_password in js:
+            js = js.replace(old_confirm_password, new_confirm_password, 1)
+
+        feedback_setup = """      bindPasswordToggles(els.clientModalBody);
+      const clPhone = document.getElementById('cl-phone');
+      const clPhoneConfirm = document.getElementById('cl-phone-confirm');
+      const clPassword = document.getElementById('cl-pw');
+      const clPasswordConfirm = document.getElementById('cl-pw-confirm');
+      const phoneHint = document.getElementById('cl-phone-match-hint');
+      const passwordStrengthHint = document.getElementById('cl-pw-strength-hint');
+      const passwordMatchHint = document.getElementById('cl-pw-match-hint');
+      const normalizedPhone = (value) => value.replace(/\\D/g, '');
+      const setFeedback = (element, message, status) => {
+        if (!element) return;
+        element.textContent = message;
+        element.className = 'field-hint match-feedback' + (status ? ' ' + status : '');
+      };
+      const checkClientPhoneMatch = () => {
+        const a = normalizedPhone(clPhone.value);
+        const b = normalizedPhone(clPhoneConfirm.value);
+        if (!b) {
+          clPhoneConfirm.classList.remove('valid', 'invalid');
+          setFeedback(phoneHint, a ? 'Re-enter phone number to confirm.' : '', '');
+        } else if (a.length >= 7 && a === b) {
+          clPhoneConfirm.classList.add('valid');
+          clPhoneConfirm.classList.remove('invalid');
+          setFeedback(phoneHint, 'Phone numbers match', 'ok');
+        } else {
+          clPhoneConfirm.classList.add('invalid');
+          clPhoneConfirm.classList.remove('valid');
+          setFeedback(phoneHint, 'Phone numbers do not match', 'error');
+        }
+      };
+      const checkClientPasswordMatch = () => {
+        if (!clPassword.value) {
+          setFeedback(passwordStrengthHint, '', '');
+        } else if (clPassword.value.length < 4) {
+          setFeedback(passwordStrengthHint, 'Use at least 4 characters', 'error');
+        } else {
+          setFeedback(passwordStrengthHint, 'Password length looks good', 'ok');
+        }
+        if (!clPasswordConfirm.value) {
+          clPasswordConfirm.classList.remove('valid', 'invalid');
+          setFeedback(passwordMatchHint, clPassword.value ? 'Re-enter your password to confirm.' : '', '');
+        } else if (clPassword.value === clPasswordConfirm.value) {
+          clPasswordConfirm.classList.add('valid');
+          clPasswordConfirm.classList.remove('invalid');
+          setFeedback(passwordMatchHint, 'Passwords match', 'ok');
+        } else {
+          clPasswordConfirm.classList.add('invalid');
+          clPasswordConfirm.classList.remove('valid');
+          setFeedback(passwordMatchHint, 'Passwords do not match', 'error');
+        }
+      };
+      clPhone.addEventListener('input', checkClientPhoneMatch);
+      clPhoneConfirm.addEventListener('input', checkClientPhoneMatch);
+      clPassword.addEventListener('input', checkClientPasswordMatch);
+      clPasswordConfirm.addEventListener('input', checkClientPasswordMatch);
+      checkClientPhoneMatch();
+      checkClientPasswordMatch();
+
+      document.getElementById('client-register-form').addEventListener('submit', async (event) => {"""
+        if "const checkClientPhoneMatch" not in js:
+            js = js.replace(
+                "      bindPasswordToggles(els.clientModalBody);\n      document.getElementById('client-register-form').addEventListener('submit', async (event) => {",
+                feedback_setup, 1
+            )
+
+        submit_old = """        const phone = document.getElementById('cl-phone').value.trim();
+        const password = document.getElementById('cl-pw').value;
+        const confirmPassword = document.getElementById('cl-pw-confirm').value;
+        if (password !== confirmPassword) {
+          state.clientAuthError = 'Passwords do not match. Please re-check both fields.';
+          renderClientModal();
+          return;
+        }"""
+        submit_new = """        const fullName = document.getElementById('cl-full-name').value.trim();
+        const phone = clPhone.value.trim();
+        const confirmPhone = clPhoneConfirm.value.trim();
+        const password = clPassword.value;
+        const confirmPassword = clPasswordConfirm.value;
+        if (!fullName) {
+          document.getElementById('cl-full-name').focus();
+          showToast('Please enter your full name.', true);
+          return;
+        }
+        if (normalizedPhone(phone).length < 7 || normalizedPhone(phone) !== normalizedPhone(confirmPhone)) {
+          checkClientPhoneMatch();
+          clPhoneConfirm.focus();
+          return;
+        }
+        if (password.length < 4) {
+          checkClientPasswordMatch();
+          clPassword.focus();
+          return;
+        }
+        if (password !== confirmPassword) {
+          checkClientPasswordMatch();
+          clPasswordConfirm.focus();
+          return;
+        }"""
+        if submit_old in js:
+            js = js.replace(submit_old, submit_new, 1)
+        js = js.replace(
+            "            full_name: document.getElementById('cl-full-name').value.trim(),\n            phone,\n            confirm_phone: document.getElementById('cl-phone-confirm').value.trim(),",
+            "            full_name: fullName,\n            phone,\n            confirm_phone: confirmPhone,", 1
+        )
+        app_file.write_text(js, encoding="utf-8")
+
+    index_file = APP_ROOT / "static" / "index.html"
+    if index_file.is_file():
+        html = index_file.read_text(encoding="utf-8")
+        old_button_open = '<button class="chair-cta-pill" id="chair-cta-btn" type="button">'
+        new_button_open = '<div class="chair-cta-pill" id="chair-cta-btn" aria-hidden="true">'
+        if old_button_open in html:
+            html = html.replace(old_button_open, new_button_open, 1)
+            html = html.replace(
+                '      <span>Reserve Your Chair</span>\n    </button>\n    <span class="hero-subhint">',
+                '      <span>Reserve Your Chair</span>\n    </div>\n    <span class="hero-subhint">', 1
+            )
+        index_file.write_text(html, encoding="utf-8")
+
+    if app_file.is_file():
+        js = app_file.read_text(encoding="utf-8")
+        js = js.replace(
+            "  els.chairCtaBtn.addEventListener('click', () => openBookingSheet());\n",
+            "", 1
+        )
+        app_file.write_text(js, encoding="utf-8")
+
+    css_file = APP_ROOT / "static" / "css" / "styles.css"
+    if css_file.is_file():
+        css = css_file.read_text(encoding="utf-8")
+        marker = "/* Chair-only booking interaction and animated hero instruction */"
+        if marker not in css:
+            css += '''
+
+/* Chair-only booking interaction and animated hero instruction */
+.chair-cta-pill {
+  cursor: default !important;
+  pointer-events: none !important;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.hero-subhint {
+  color: rgba(176, 178, 183, 0.82);
+  text-shadow: 0 0 0 rgba(212, 175, 122, 0);
+  animation: barberHintGoldGlow 3.2s ease-in-out infinite;
+}
+@keyframes barberHintGoldGlow {
+  0%, 100% {
+    color: rgba(169, 172, 179, 0.72);
+    text-shadow: 0 0 0 rgba(212, 175, 122, 0);
+  }
+  48%, 58% {
+    color: #e8c58d;
+    text-shadow: 0 0 7px rgba(212, 175, 122, 0.52), 0 0 18px rgba(212, 175, 122, 0.22);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-subhint { animation: none; color: var(--gold-soft); text-shadow: 0 0 8px rgba(212, 175, 122, 0.2); }
+}
+'''
+            css_file.write_text(css, encoding="utf-8")
+    logger.info("Applied standalone client registration validation and chair-only hero interaction with animated subtitle.")
+
+
 patch_database_bundle()
 patch_frontend_bundle()
 patch_arabic_styles()
@@ -1506,6 +1701,7 @@ patch_barber_hacen_features()
 patch_mobile_sheet_and_arabic_default()
 patch_final_customer_booking_ux()
 patch_registration_and_barber_dashboard_fixes()
+patch_client_account_validation_and_hero_cue()
 
 sys.path.insert(0, str(APP_ROOT))
 spec = importlib.util.spec_from_file_location("lumiere_application", APP_FILE)
