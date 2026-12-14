@@ -1027,12 +1027,11 @@ body.locale-ar .sheet-body {
 
     logger.info("Applied fixed footer, mobile 16px inputs, live match feedback, and Arabic default.")
 
-patch_mobile_sheet_and_arabic_default()
-
 patch_database_bundle()
 patch_frontend_bundle()
 patch_arabic_styles()
 patch_barber_hacen_features()
+patch_mobile_sheet_and_arabic_default()
 
 sys.path.insert(0, str(APP_ROOT))
 spec = importlib.util.spec_from_file_location("lumiere_application", APP_FILE)
