@@ -1858,6 +1858,62 @@ def patch_mobile_visit_cards_and_algerian_phone() -> None:
     logger.info("Applied compact mobile visit choice cards and ten-digit Algerian mobile validation.")
 
 
+
+
+def patch_mobile_calendar_arrows_and_selected_day() -> None:
+    css_file = APP_ROOT / "static" / "css" / "styles.css"
+    if css_file.is_file():
+        css = css_file.read_text(encoding="utf-8")
+        marker = "/* Mobile RTL calendar arrow direction and persistent selected day */"
+        if marker not in css:
+            css += '''
+
+/* Mobile RTL calendar arrow direction and persistent selected day */
+html[dir="rtl"] .calendar-nav .cal-nav-btn svg,
+body.locale-ar .calendar-nav .cal-nav-btn svg {
+  transform: scaleX(-1);
+}
+html[dir="rtl"] .calendar-nav .cal-nav-btn,
+body.locale-ar .calendar-nav .cal-nav-btn {
+  direction: ltr;
+}
+.cal-day.selected,
+.cal-day.selected:hover:not(:disabled):not(.empty),
+.cal-day.selected:focus,
+.cal-day.selected:focus-visible,
+.cal-day.selected:active {
+  background: linear-gradient(145deg, var(--gold), #b98f58) !important;
+  border-color: var(--gold-soft) !important;
+  color: #13100b !important;
+  box-shadow: 0 6px 18px rgba(212, 175, 122, 0.28) !important;
+  transform: none !important;
+  opacity: 1 !important;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.cal-day.selected .day-num,
+.cal-day.selected:hover:not(:disabled):not(.empty) .day-num {
+  color: #13100b !important;
+  opacity: 1 !important;
+}
+.cal-day.selected .day-tag,
+.cal-day.selected:hover:not(:disabled):not(.empty) .day-tag {
+  color: #2b2113 !important;
+  font-weight: 700 !important;
+  opacity: 1 !important;
+}
+@media (hover: none), (pointer: coarse) {
+  .cal-day:hover:not(:disabled):not(.empty):not(.selected) {
+    transform: none;
+    border-color: rgba(255, 255, 255, 0.06);
+    background: rgba(255, 255, 255, 0.025);
+  }
+}
+'''
+            css_file.write_text(css, encoding="utf-8")
+    logger.info("Applied mobile RTL calendar arrow and persistent selected-day styling.")
+
+
 patch_database_bundle()
 patch_frontend_bundle()
 patch_arabic_styles()
@@ -1867,6 +1923,7 @@ patch_final_customer_booking_ux()
 patch_registration_and_barber_dashboard_fixes()
 patch_client_account_validation_and_hero_cue()
 patch_mobile_visit_cards_and_algerian_phone()
+patch_mobile_calendar_arrows_and_selected_day()
 
 sys.path.insert(0, str(APP_ROOT))
 spec = importlib.util.spec_from_file_location("lumiere_application", APP_FILE)
