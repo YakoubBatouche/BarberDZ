@@ -526,7 +526,7 @@ def is_postgres() -> bool:
     if "_ensure_visit_schema" not in db:
         db = db.replace("def init_db() -> None:", migration + "def init_db() -> None:", 1)
     schema = "        conn.executescript(_postgres_schema() if is_postgres() else _sqlite_schema())"
-    if schema in db and "_ensure_visit_schema(conn)" not in db:
+    if schema in db and "\n        _ensure_visit_schema(conn)" not in db:
         db = db.replace(schema, schema + "\n        _ensure_visit_schema(conn)", 1)
     db = db.replace("if admin_phone and len(admin_password) >= 12:",
                     "if admin_phone and len(admin_password) >= 8:", 1)
