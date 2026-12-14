@@ -6,7 +6,7 @@
   "functions": {
     "app.py": {
       "maxDuration": 30,
-      "includeFiles": "lumiere-source.zip"
+      "includeFiles": "source-parts/*.b64"
     }
   }
 }
