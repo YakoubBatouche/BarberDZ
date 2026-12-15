@@ -8,5 +8,13 @@
       "maxDuration": 30,
       "includeFiles": "source-parts/*.b64"
     }
+  },
+  "schedules": {
+    "barberdz-booking-reminders": {
+      "schedule": "*/10 * * * *",
+      "timezone": "Africa/Algiers",
+      "path": "/api/cron/push-reminders",
+      "requestMethod": "POST"
+    }
   }
 }
