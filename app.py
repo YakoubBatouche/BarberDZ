@@ -798,7 +798,7 @@ async def _dispatch_client_booking_thank_you(now, private_key_path):
 
         with _barber_push_db.get_connection() as conn:
             rows = conn.execute("""
-                SELECT id, subscription_json
+                SELECT id, subscription_json, locale
                 FROM client_push_subscriptions
                 WHERE user_id = ?
                 ORDER BY id ASC
@@ -934,7 +934,7 @@ async def _dispatch_client_booking_reminders():
                 if already:
                     continue
                 subs = conn.execute("""
-                    SELECT id, endpoint, subscription_json
+                    SELECT id, endpoint, subscription_json, locale
                     FROM client_push_subscriptions
                     WHERE user_id = ?
                     ORDER BY id ASC
