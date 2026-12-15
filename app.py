@@ -250,6 +250,8 @@ def _barber_optimize_app_startup(source: str) -> str:
     els.chairCtaBtn.dataset.bookingBound = 'true';
     els.chairCtaBtn.setAttribute('aria-hidden', 'false');
     els.chairCtaBtn.setAttribute('role', 'button');
+    els.chairCtaBtn.style.setProperty('pointer-events', 'auto', 'important');
+    els.chairCtaBtn.style.setProperty('cursor', 'pointer', 'important');
     els.chairCtaBtn.setAttribute('tabindex', '0');
     els.chairCtaBtn.addEventListener('click', () => openBookingSheet());
     els.chairCtaBtn.addEventListener('keydown', (event) => {
@@ -404,8 +406,6 @@ async def _barber_ui_adjustments(request, call_next):
         body = b"".join(chunks)
 
     html = body.decode("utf-8", errors="replace")
-    if "</head>" in html:
-        html = html.replace("</head>", _BARBER_PERFORMANCE_PROFILE + "</head>", 1)
     path = request.url.path.rstrip("/") or "/"
     is_barber_page = path == "/barber" or path.startswith("/barber/")
 
