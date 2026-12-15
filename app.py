@@ -355,6 +355,41 @@ async function request(path, options = {}) {"""
 @app.middleware("http")
 async def _barber_ui_adjustments(request, call_next):
     response = await call_next(request)
+    asset_path = request.url.path
+    is_studio_asset = asset_path.endswith("/static/js/studio3d.js")
+    is_app_asset = asset_path.endswith("/static/js/app.js")
+    is_api_asset = asset_path.endswith("/static/js/api.js")
+    if response.status_code == 200 and (is_studio_asset or is_app_asset or is_api_asset):
+        asset_body = getattr(response, "body", None)
+        if asset_body is None:
+            asset_chunks = []
+            async for chunk in response.body_iterator:
+                asset_chunks.append(chunk if isinstance(chunk, bytes) else chunk.encode("utf-8"))
+            asset_body = b"".join(asset_chunks)
+        asset_source = asset_body.decode("utf-8", errors="replace")
+        try:
+            if is_studio_asset:
+                asset_source = _barber_optimize_studio3d(asset_source)
+            elif is_app_asset:
+                asset_source = _barber_optimize_app_startup(asset_source)
+            else:
+                asset_source = _barber_optimize_api_requests(asset_source)
+        except Exception:
+            _barber_push_logger.exception("Could not apply mobile performance patch to %s.", asset_path)
+        asset_headers = {
+            key: value
+            for key, value in response.headers.items()
+            if key.lower() not in {"content-length", "content-encoding", "etag", "last-modified"}
+        }
+        asset_headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=86400"
+        return _BarberUIResponse(
+            content=asset_source,
+            status_code=response.status_code,
+            headers=asset_headers,
+            background=getattr(response, "background", None),
+            media_type=response.media_type or "application/javascript",
+        )
+
     content_type = response.headers.get("content-type", "").lower()
     if "text/html" not in content_type:
         return response
@@ -448,48 +483,3 @@ async def _barber_send_booking_push_middleware(request: _BarberRequest, call_nex
         background=getattr(response, "background", None),
         media_type=response.media_type,
     )
-
-
-
-@app.middleware("http")
-async def _barber_static_asset_optimizations(request: _BarberRequest, call_next):
-    response = await call_next(request)
-    path = request.url.path
-    is_studio = path.endswith("/static/js/studio3d.js")
-    is_app = path.endswith("/static/js/app.js")
-    is_api = path.endswith("/static/js/api.js")
-    if response.status_code != 200 or not (is_studio or is_app or is_api):
-        return response
-
-    body = getattr(response, "body", None)
-    if body is None:
-        chunks = []
-        async for chunk in response.body_iterator:
-            chunks.append(chunk if isinstance(chunk, bytes) else chunk.encode("utf-8"))
-        body = b"".join(chunks)
-
-    source = body.decode("utf-8", errors="replace")
-    try:
-        if is_studio:
-            source = _barber_optimize_studio3d(source)
-        elif is_app:
-            source = _barber_optimize_app_startup(source)
-        elif is_api:
-            source = _barber_optimize_api_requests(source)
-    except Exception:
-        _barber_push_logger.exception("Could not apply mobile performance patch to %s.", path)
-
-    headers = {
-        key: value
-        for key, value in response.headers.items()
-        if key.lower() not in {"content-length", "content-encoding", "etag", "last-modified"}
-    }
-    headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=86400"
-    return _BarberUIResponse(
-        content=source,
-        status_code=response.status_code,
-        headers=headers,
-        background=getattr(response, "background", None),
-        media_type=response.media_type or "application/javascript",
-    )
-
