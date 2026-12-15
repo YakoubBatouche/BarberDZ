@@ -1,6 +1,10 @@
+from fastapi import FastAPI
 from pathlib import Path
 import base64
 import gzip
+
+# Keep a statically-declared FastAPI entrypoint for Vercel's framework analyzer.
+app = FastAPI()
 
 _root = Path(__file__).resolve().parent
 _parts = sorted((_root / "app-source").glob("part*.b64"))
