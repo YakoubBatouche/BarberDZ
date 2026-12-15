@@ -1586,28 +1586,24 @@ async def _barber_ui_adjustments(request, call_next):
     path = request.url.path.rstrip("/") or "/"
     is_barber_page = path == "/barber" or path.startswith("/barber/")
 
-if (is_barber_page) {
-        if ("</head>" in html) {
+    if is_barber_page:
+        if "</head>" in html:
             html = html.replace(
                 "</head>",
                 '<link rel="manifest" href="/barber-manifest.webmanifest">' + _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + _BARBER_PUSH_STYLE + "</head>",
                 1
-            );
-        } else {
-            html = '<link rel="manifest" href="/barber-manifest.webmanifest">' + _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + _BARBER_PUSH_STYLE + html;
-        }
-        if ("</body>" in html) {
-            html = html.replace("</body>", _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + _BARBER_PUSH_SCRIPT + "</body>", 1);
-        } else {
-            html += _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + _BARBER_PUSH_SCRIPT;
-        }
-    } else {
-        if ("</body>" in html) {
-            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + "</body>", 1);
-        } else {
-            html += _CUSTOMER_HEADER_SCRIPT;
-        }
-    }
+            )
+        else:
+            html = '<link rel="manifest" href="/barber-manifest.webmanifest">' + _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + _BARBER_PUSH_STYLE + html
+        if "</body>" in html:
+            html = html.replace("</body>", _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + _BARBER_PUSH_SCRIPT + "</body>", 1)
+        else:
+            html += _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + _BARBER_PUSH_SCRIPT
+    else:
+        if "</body>" in html:
+            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + "</body>", 1)
+        else:
+            html += _CUSTOMER_HEADER_SCRIPT
 
     headers = {
         key: value
