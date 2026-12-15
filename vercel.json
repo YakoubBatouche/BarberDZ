@@ -11,7 +11,7 @@
   },
   "schedules": {
     "barberdz-booking-reminders": {
-      "schedule": "*/10 * * * *",
+      "schedule": "*/15 * * * *",
       "timezone": "Africa/Algiers",
       "path": "/api/cron/push-reminders",
       "requestMethod": "POST"
