@@ -514,7 +514,7 @@ def _schedule_client_booking_thank_you(booking):
     _ensure_client_push_schema()
     now = _client_push_datetime.now(tz=_client_push_zoneinfo("Africa/Algiers"))
     created_at = now.isoformat(timespec="seconds")
-    due_at = (now + _client_push_timedelta(minutes=3)).isoformat(timespec="seconds")
+    due_at = (now + _client_push_timedelta(minutes=1)).isoformat(timespec="seconds")
     with _barber_push_db.get_connection() as conn:
         conn.execute("""
             INSERT INTO client_push_confirmation_events
@@ -2891,7 +2891,11 @@ async def _barber_send_booking_push_middleware(request: _BarberRequest, call_nex
         if booking:
             if str(booking.get("status", "")).lower() == "confirmed":
                 try:
-                    _schedule_client_booking_thank_you(booking)
+                    queued = _schedule_client_booking_thank_you(booking)
+                    _barber_push_logger.info(
+                        "Client thank-you notification queue result: booking_id=%s queued=%s",
+                        booking.get("id"), queued,
+                    )
                 except Exception:
                     _barber_push_logger.exception("A booking was confirmed, but its client thank-you notification could not be scheduled.")
             booking_date = str(booking.get("booking_date", ""))
