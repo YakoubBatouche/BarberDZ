@@ -89,6 +89,15 @@ if _legacy_guest_login_open in _source:
 elif _fixed_guest_login_open not in _source:
     raise RuntimeError("Could not safely patch the guest login modal renderer.")
 
+# Make the guest registration action clearly visible and comfortable to tap
+# on mobile. Keep the existing client-create-account ID and click handler.
+_legacy_guest_create_account = '''        '<div class="client-auth-switch"><span>New to Lumière?</span><button type="button" id="client-create-account">Create Account</button></div>';'''
+_visible_guest_create_account = '''        '<div class="client-auth-switch" style="display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid rgba(212,175,122,.24);color:#a2aab8;font-size:13px;text-align:center;"><span>New to Lumière?</span><button type="button" class="btn btn-primary" id="client-create-account" style="display:flex;width:100%;align-items:center;justify-content:center;min-height:48px;padding:0 20px;white-space:nowrap;font-weight:700;">Create Account</button></div>';'''
+if _legacy_guest_create_account in _source:
+    _source = _source.replace(_legacy_guest_create_account, _visible_guest_create_account, 1)
+elif _visible_guest_create_account not in _source:
+    raise RuntimeError("Could not safely style the client create-account action.")
+
 exec(compile(_source, str(Path(__file__).resolve()), "exec"), globals())
 
 
