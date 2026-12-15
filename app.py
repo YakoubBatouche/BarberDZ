@@ -12,7 +12,92 @@ if not _parts:
     raise RuntimeError("The bundled Barber Hacen runtime is missing.")
 _payload_b64 = "".join(part.read_text(encoding="ascii").strip() for part in _parts)
 _source = gzip.decompress(base64.b64decode(_payload_b64)).decode("utf-8")
+
 exec(compile(_source, str(Path(__file__).resolve()), "exec"), globals())
+
+
+def _patch_barber_booking_assets():
+    """Keep the barber order list in sync with the same uncached feed used by alerts."""
+    import logging as _booking_patch_logging
+
+    _logger = _booking_patch_logging.getLogger("barber.booking-ui")
+    _runtime_root = Path("/tmp/lumiere-barber-runtime")
+    _app_js_path = _runtime_root / "static" / "js" / "app.js"
+    _api_js_path = _runtime_root / "static" / "js" / "api.js"
+
+    if _app_js_path.is_file():
+        _js = _app_js_path.read_text(encoding="utf-8")
+        _js = _js.replace(
+            "barberFilter: 'upcoming', // 'all' | 'upcoming' | 'today' | 'cancelled' | 'completed'",
+            "barberFilter: 'all', // Show new and existing bookings by default.",
+            1,
+        )
+        _js = _js.replace(
+            "const todayIso = new Date().toISOString().slice(0, 10);",
+            """const localToday = new Date();
+  const todayIso = [
+    localToday.getFullYear(),
+    String(localToday.getMonth() + 1).padStart(2, '0'),
+    String(localToday.getDate()).padStart(2, '0'),
+  ].join('-');""",
+            1,
+        )
+        _js = _js.replace(
+            "  const filtered = state.barberBookings.filter((b) => {\n"
+            "    if (state.barberFilter === 'today' && !(b.booking_date === todayIso && b.status === 'confirmed')) return false;\n"
+            "    if (state.barberFilter === 'upcoming' && !(b.booking_date >= todayIso && b.status === 'confirmed')) return false;\n"
+            "    if (state.barberFilter === 'cancelled' && !b.status.startsWith('cancelled')) return false;\n"
+            "    if (state.barberFilter === 'completed' && b.status !== 'completed') return false;",
+            """  const orderedBookings = [...state.barberBookings].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+  const filtered = orderedBookings.filter((b) => {
+    const bookingDate = String(b.booking_date || '').slice(0, 10);
+    const bookingStatus = String(b.status || '').toLowerCase();
+    if (state.barberFilter === 'today' && !(bookingDate === todayIso && bookingStatus === 'confirmed')) return false;
+    if (state.barberFilter === 'upcoming' && !(bookingDate >= todayIso && bookingStatus === 'confirmed')) return false;
+    if (state.barberFilter === 'cancelled' && !bookingStatus.startsWith('cancelled')) return false;
+    if (state.barberFilter === 'completed' && bookingStatus !== 'completed') return false;""",
+            1,
+        )
+        _listener_marker = "\ninit();"
+        _listener = """
+if (!window.__barberNewBookingUiListener) {
+  window.__barberNewBookingUiListener = true;
+  window.addEventListener('barber-new-bookings', async () => {
+    if (!state.user || state.user.role !== 'barber') return;
+    state.barberTab = 'bookings';
+    state.barberFilter = 'all';
+    try {
+      await refreshBarberData();
+      renderBarberModal();
+      window.dispatchEvent(new Event('barber-dashboard-rendered'));
+    } catch (error) {
+      showToast(error.message || 'A new booking arrived, but the list could not refresh.', true);
+    }
+  });
+}
+
+init();"""
+        if _listener_marker in _js and "barber-new-bookings" not in _js:
+            _js = _js.replace(_listener_marker, "\n" + _listener, 1)
+        _app_js_path.write_text(_js, encoding="utf-8")
+
+    if _api_js_path.is_file():
+        _api_js = _api_js_path.read_text(encoding="utf-8")
+        _fetch_options = """      credentials: 'same-origin',
+      signal: controller.signal,
+    });"""
+        _fetch_options_fresh = """      credentials: 'same-origin',
+      cache: options.cache || 'no-store',
+      signal: controller.signal,
+    });"""
+        if _fetch_options in _api_js and "cache: options.cache || 'no-store'" not in _api_js:
+            _api_js = _api_js.replace(_fetch_options, _fetch_options_fresh, 1)
+        _api_js_path.write_text(_api_js, encoding="utf-8")
+
+    _logger.info("Applied uncached barber bookings, newest-first order visibility, and live dashboard refresh.")
+
+
+_patch_barber_booking_assets()
 
 from starlette.responses import Response as _BarberUIResponse
 
@@ -544,13 +629,13 @@ _BARBER_PUSH_SCRIPT = r"""
       button.id = "barber-push-toggle";
       button.addEventListener("click", togglePush);
     }
-    if (!button.isConnected) {
-      const soundButton = document.getElementById("barber-notification-toggle");
-      const closeButton = document.getElementById("barber-modal-close");
-      const anchor = soundButton || closeButton || null;
-      if (anchor && anchor.parentElement === header) header.insertBefore(button, anchor);
-      else header.appendChild(button);
+    let controls = header.querySelector("#barber-alert-controls");
+    if (!controls) {
+      controls = document.createElement("div");
+      controls.id = "barber-alert-controls";
+      header.appendChild(controls);
     }
+    if (button.parentElement !== controls) controls.appendChild(button);
     paintButton();
   }
 
@@ -1223,6 +1308,59 @@ _BARBER_NOTIFICATION_STYLE = r"""
 """
 
 _BARBER_NOTIFICATION_SCRIPT = r"""
+<style id="barber-alert-controls-layout">
+#barber-alert-controls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+#barber-modal .modal-header { position: relative; }
+@media (max-width: 520px) {
+  #barber-modal .modal-header {
+    position: relative !important;
+    display: block !important;
+    min-height: 88px !important;
+    padding: 12px 14px !important;
+  }
+  #barber-modal-title { display: none !important; }
+  #barber-alert-controls {
+    position: absolute !important;
+    top: 10px !important;
+    right: 14px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-end !important;
+    justify-content: flex-start !important;
+    gap: 7px !important;
+    width: max-content;
+    max-width: calc(100% - 64px);
+    margin: 0 !important;
+    z-index: 10;
+  }
+  #barber-alert-controls button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: 34px !important;
+    max-width: 100%;
+    margin: 0 !important;
+    padding: 0 10px !important;
+    font-size: .67rem !important;
+    white-space: nowrap;
+  }
+  #barber-modal-close {
+    position: absolute !important;
+    top: 12px !important;
+    left: 14px !important;
+    right: auto !important;
+    margin: 0 !important;
+    z-index: 11;
+  }
+}
+</style>
 
 <script id="barber-notification-sound-script">
 (() => {
@@ -1312,13 +1450,13 @@ _BARBER_NOTIFICATION_SCRIPT = r"""
       button.id = 'barber-notification-toggle';
       button.addEventListener('click', toggleSound);
     }
-    if (!button.isConnected) {
-      if (closeButton && closeButton.parentElement === header) {
-        header.insertBefore(button, closeButton);
-      } else {
-        header.appendChild(button);
-      }
+    let controls = header.querySelector('#barber-alert-controls');
+    if (!controls) {
+      controls = document.createElement('div');
+      controls.id = 'barber-alert-controls';
+      header.appendChild(controls);
     }
+    if (button.parentElement !== controls) controls.appendChild(button);
     updateButton();
   };
 
@@ -1506,6 +1644,9 @@ _BARBER_NOTIFICATION_SCRIPT = r"""
       });
 
       if (newBookings.length) {
+        window.dispatchEvent(new CustomEvent('barber-new-bookings', {
+          detail: { bookings: newBookings }
+        }));
         if (soundEnabled && audioContext) {
           if (audioContext.state === 'running') {
             playChime();
