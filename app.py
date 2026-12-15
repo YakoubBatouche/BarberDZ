@@ -2616,7 +2616,7 @@ async def _barber_ui_adjustments(request, call_next):
         import re as _client_pwa_html_re
         html = _client_pwa_html_re.sub(
             r'(<meta\s+name=["\']apple-mobile-web-app-title["\']\s+content=["\'])[^"\']*(["\']\s*/?>)',
-            lambda _match: _match.group(1) + "باربر حسان" + _match.group(2),
+            lambda _match: _match.group(1) + "الحلاق حسان" + _match.group(2),
             html,
             count=1,
             flags=_client_pwa_html_re.IGNORECASE,
@@ -2624,7 +2624,7 @@ async def _barber_ui_adjustments(request, call_next):
         if "</head>" in html:
             html = html.replace(
                 "</head>",
-                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101317"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="باربر حسان"><link rel="apple-touch-icon" sizes="192x192" href="/client-icon-192.png"></head>',
+                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101317"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="الحلاق حسان"><link rel="apple-touch-icon" sizes="192x192" href="/client-icon-192.png"></head>',
                 1,
             )
         if "</body>" in html:
