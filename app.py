@@ -133,6 +133,12 @@ if (!window.__barberNewBookingUiListener) {
 init();"""
         if _listener_marker in _js and "barber-new-bookings" not in _js:
             _js = _js.replace(_listener_marker, "\n" + _listener, 1)
+        _chair_click_old = "onChairClick: () => openBookingSheet(),"
+        _chair_click_new = "onChairClick: () => (typeof window.showQazaWarning === 'function' ? window.showQazaWarning(() => openBookingSheet()) : openBookingSheet()),"
+        if _chair_click_old in _js:
+            _js = _js.replace(_chair_click_old, _chair_click_new, 1)
+        elif _chair_click_new not in _js:
+            _logger.warning("Could not locate the 3D chair booking callback for the haircut notice.")
         _app_js_path.write_text(_js, encoding="utf-8")
 
     if _api_js_path.is_file():
@@ -1183,7 +1189,7 @@ _CLIENT_PWA_SCRIPT = r"""
     navigator.serviceWorker.register("/service-worker.js", { scope: "/" }).catch(() => {});
   }
   if (isMobile() && !isStandalone() && !location.pathname.startsWith("/barber")) {
-    window.setTimeout(showInstall, 3200);
+    window.setTimeout(showInstall, 850);
   } else if (isStandalone()) {
     checkReminderSetup();
     let attempts = 0;
@@ -1947,7 +1953,8 @@ _QAZA_NOTICE_SCRIPT = r"""
 <script id="qaza-warning-popup-script">
 (() => {
   if (window.location.pathname === '/barber' || window.location.pathname.startsWith('/barber/')) return;
-  if (document.getElementById('qaza-warning-overlay')) return;
+  if (window.__barberQazaNoticeReady) return;
+  window.__barberQazaNoticeReady = true;
 
   const copy = {
     ar: {
@@ -1978,79 +1985,107 @@ _QAZA_NOTICE_SCRIPT = r"""
     return lang.startsWith('ar') ? 'ar' : lang.startsWith('fr') ? 'fr' : 'en';
   };
 
-  const overlay = document.createElement('div');
-  overlay.id = 'qaza-warning-overlay';
-  overlay.innerHTML =
-    "<section id='qaza-warning-card' role='dialog' aria-modal='true' aria-labelledby='qaza-warning-title' aria-describedby='qaza-warning-copy'>" +
-      "<button id='qaza-warning-close' type='button' data-qaza-dismiss aria-label='Close'>×</button>" +
-      "<div id='qaza-warning-kicker'></div>" +
-      "<h2 id='qaza-warning-title'></h2>" +
-      "<p id='qaza-warning-copy'></p>" +
-      "<div id='qaza-warning-image-frame'>" +
-        "<img id='qaza-warning-image' alt='Example of a partially shaved haircut marked with a red cross' loading='eager' decoding='async'>" +
-        "<span id='qaza-warning-mark' aria-hidden='true'>×</span>" +
-      "</div>" +
-      "<div id='qaza-warning-actions'><button id='qaza-warning-understood' type='button' data-qaza-dismiss></button></div>" +
-    "</section>";
-
-  const localize = () => {
-    const locale = getLocale();
-    const text = copy[locale];
-    overlay.dir = locale === 'ar' ? 'rtl' : 'ltr';
-    overlay.querySelector('#qaza-warning-kicker').textContent = text.kicker;
-    overlay.querySelector('#qaza-warning-title').textContent = text.title;
-    overlay.querySelector('#qaza-warning-copy').textContent = text.body;
-    overlay.querySelector('#qaza-warning-understood').textContent = text.close;
-    overlay.querySelector('#qaza-warning-close').setAttribute('aria-label', text.closeLabel);
+  const acceptedAlready = () => {
+    if (window.__barberQazaAccepted) return true;
+    try { return sessionStorage.getItem('barberdz_qaza_notice_accepted') === '1'; }
+    catch (_) { return false; }
   };
 
-  const image = overlay.querySelector('#qaza-warning-image');
-  const imageSources = [
-    'https://i.pinimg.com/736x/8c/ef/33/8cef336bb259ca25318c61c39ea617f3.jpg',
-    'https://www.newsroom.info/UploadCache/libfiles/19/8/800x450o/290.jpg',
-    'https://pbs.twimg.com/media/D92HZKzWsAYcu9M.jpg'
-  ];
-  let imageSourceIndex = 0;
-  image.src = imageSources[imageSourceIndex];
-  image.addEventListener('error', () => {
-    imageSourceIndex += 1;
-    if (imageSourceIndex < imageSources.length) image.src = imageSources[imageSourceIndex];
-  });
+  let activeOverlay = null;
+  let refreshLocale = null;
 
-  const previousBodyOverflow = document.body.style.overflow;
-  const previousRootOverflow = document.documentElement.style.overflow;
-  const close = () => {
-    overlay.remove();
-    document.body.style.overflow = previousBodyOverflow;
-    document.documentElement.style.overflow = previousRootOverflow;
-    document.removeEventListener('keydown', onKeyDown);
-  };
-  const onKeyDown = (event) => {
-    if (event.key === 'Escape') close();
-  };
-
-  overlay.querySelectorAll('[data-qaza-dismiss]').forEach((button) => {
-    button.addEventListener('click', close);
-  });
-  overlay.addEventListener('click', (event) => {
-    if (event.target === overlay) close();
-  });
-
-  localize();
-  document.body.appendChild(overlay);
-  document.body.style.overflow = 'hidden';
-  document.addEventListener('keydown', onKeyDown);
-  overlay.querySelector('#qaza-warning-close').focus();
-
-  document.addEventListener('click', (event) => {
-    if (event.target.closest && event.target.closest('[data-locale]')) {
-      window.setTimeout(localize, 0);
+  window.showQazaWarning = (onContinue) => {
+    if (acceptedAlready()) {
+      if (typeof onContinue === 'function') onContinue();
+      return;
     }
-  }, true);
-  new MutationObserver(localize).observe(document.documentElement, {
-    attributes: true,
-    attributeFilter: ['lang']
-  });
+    if (activeOverlay || document.getElementById('qaza-warning-overlay')) return;
+
+    const overlay = document.createElement('div');
+    overlay.id = 'qaza-warning-overlay';
+    overlay.innerHTML =
+      "<section id='qaza-warning-card' role='dialog' aria-modal='true' aria-labelledby='qaza-warning-title' aria-describedby='qaza-warning-copy'>" +
+        "<button id='qaza-warning-close' type='button' aria-label='Close'>×</button>" +
+        "<div id='qaza-warning-kicker'></div>" +
+        "<h2 id='qaza-warning-title'></h2>" +
+        "<p id='qaza-warning-copy'></p>" +
+        "<div id='qaza-warning-image-frame'>" +
+          "<img id='qaza-warning-image' alt='Example of a partially shaved haircut marked with a red cross' loading='eager' decoding='async'>" +
+          "<span id='qaza-warning-mark' aria-hidden='true'>×</span>" +
+        "</div>" +
+        "<div id='qaza-warning-actions'><button id='qaza-warning-understood' type='button'></button></div>" +
+      "</section>";
+
+    const localize = () => {
+      const locale = getLocale();
+      const text = copy[locale];
+      overlay.dir = locale === 'ar' ? 'rtl' : 'ltr';
+      overlay.querySelector('#qaza-warning-kicker').textContent = text.kicker;
+      overlay.querySelector('#qaza-warning-title').textContent = text.title;
+      overlay.querySelector('#qaza-warning-copy').textContent = text.body;
+      overlay.querySelector('#qaza-warning-understood').textContent = text.close;
+      overlay.querySelector('#qaza-warning-close').setAttribute('aria-label', text.closeLabel);
+    };
+
+    const image = overlay.querySelector('#qaza-warning-image');
+    const imageSources = [
+      'https://i.pinimg.com/736x/8c/ef/33/8cef336bb259ca25318c61c39ea617f3.jpg',
+      'https://www.newsroom.info/UploadCache/libfiles/19/8/800x450o/290.jpg',
+      'https://pbs.twimg.com/media/D92HZKzWsAYcu9M.jpg'
+    ];
+    let imageSourceIndex = 0;
+    image.src = imageSources[imageSourceIndex];
+    image.addEventListener('error', () => {
+      imageSourceIndex += 1;
+      if (imageSourceIndex < imageSources.length) image.src = imageSources[imageSourceIndex];
+    });
+
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousRootOverflow = document.documentElement.style.overflow;
+    let localeObserver = null;
+
+    const close = () => {
+      overlay.remove();
+      activeOverlay = null;
+      refreshLocale = null;
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overflow = previousRootOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+      if (localeObserver) localeObserver.disconnect();
+    };
+
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') close();
+    };
+
+    overlay.querySelector('#qaza-warning-close').addEventListener('click', close);
+    overlay.querySelector('#qaza-warning-understood').addEventListener('click', () => {
+      window.__barberQazaAccepted = true;
+      try { sessionStorage.setItem('barberdz_qaza_notice_accepted', '1'); } catch (_) {}
+      close();
+      if (typeof onContinue === 'function') onContinue();
+    });
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) close();
+    });
+
+    localize();
+    refreshLocale = localize;
+    activeOverlay = overlay;
+    document.body.appendChild(overlay);
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKeyDown);
+    overlay.querySelector('#qaza-warning-close').focus();
+
+    localeObserver = new MutationObserver(() => {
+      if (refreshLocale) refreshLocale();
+    });
+    localeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['lang']
+    });
+  };
 })();
 </script>
 """
