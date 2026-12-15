@@ -6,7 +6,10 @@
   "functions": {
     "app.py": {
       "maxDuration": 30,
-      "includeFiles": "app-source/*.b64"
+      "includeFiles": [
+        "app-source/*.b64",
+        "source-parts/*.b64"
+      ]
     }
   }
 }
