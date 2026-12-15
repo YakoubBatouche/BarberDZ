@@ -2144,6 +2144,15 @@ _BARBER_SCROLL_SCRIPT = r"""
 
 """
 
+_CLIENT_AUTH_MOBILE_STYLE = r"""
+<style id="client-auth-mobile-registration-visibility">
+@media (max-width: 640px) {
+  .client-auth-switch { display:flex!important; flex-direction:column!important; align-items:stretch!important; position:sticky!important; bottom:0!important; z-index:1000!important; width:100%!important; box-sizing:border-box!important; margin:16px 0 0!important; padding:14px 0 max(14px,env(safe-area-inset-bottom))!important; border-top:1px solid rgba(212,175,122,.38)!important; background:linear-gradient(180deg,rgba(17,20,27,.92),#11141b 35%)!important; color:#d8dce4!important; text-align:center!important; visibility:visible!important; opacity:1!important; }
+  #client-create-account { display:flex!important; visibility:visible!important; opacity:1!important; pointer-events:auto!important; width:100%!important; min-height:50px!important; align-items:center!important; justify-content:center!important; margin:0!important; border:1px solid rgba(212,175,122,.7)!important; border-radius:12px!important; background:linear-gradient(135deg,#e2bd82,#bd8b4e)!important; color:#171717!important; font-size:15px!important; font-weight:800!important; box-shadow:0 5px 18px rgba(212,175,122,.18)!important; -webkit-tap-highlight-color:transparent; }
+}
+</style>
+"""
+
 _CUSTOMER_HEADER_SCRIPT = r"""
 <script id="customer-hide-barber-shortcut">
 (() => {
@@ -3025,7 +3034,7 @@ async def _barber_ui_adjustments(request, call_next):
         if "</head>" in html:
             html = html.replace(
                 "</head>",
-                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#D99A18"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="الحلاق حسان"><link rel="apple-touch-icon" sizes="192x192" href="/client-icon-192.png?v=black-scissors-2"></head>',
+                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#D99A18"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="الحلاق حسان"><link rel="apple-touch-icon" sizes="192x192" href="/client-icon-192.png?v=black-scissors-2">' + _CLIENT_AUTH_MOBILE_STYLE + '</head>',
                 1,
             )
         if "</body>" in html:
