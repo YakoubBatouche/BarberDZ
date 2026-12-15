@@ -258,6 +258,22 @@ _QAZA_NOTICE_SCRIPT = r"""
   height: 100%;
   object-fit: cover;
 }
+#qaza-warning-mark {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 2px solid rgba(255,255,255,.92);
+  border-radius: 50%;
+  color: #fff;
+  background: #d93636;
+  box-shadow: 0 5px 18px rgba(0,0,0,.38), 0 0 18px rgba(217,54,54,.34);
+  font: 800 34px/1 Arial, sans-serif;
+}
 #qaza-warning-image-frame::after {
   content: "";
   position: absolute;
@@ -349,6 +365,7 @@ _QAZA_NOTICE_SCRIPT = r"""
       "<p id='qaza-warning-copy'></p>" +
       "<div id='qaza-warning-image-frame'>" +
         "<img id='qaza-warning-image' alt='Example of a partially shaved haircut marked with a red cross' loading='eager' decoding='async'>" +
+        "<span id='qaza-warning-mark' aria-hidden='true'>×</span>" +
       "</div>" +
       "<div id='qaza-warning-actions'><button id='qaza-warning-understood' type='button' data-qaza-dismiss></button></div>" +
     "</section>";
