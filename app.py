@@ -354,44 +354,58 @@ async function request(path, options = {}) {"""
     return source
 
 
+
+def _barber_apply_runtime_performance_patches() -> None:
+    static_dir = Path("/tmp/lumiere-barber-runtime/static")
+    js_dir = static_dir / "js"
+    if not js_dir.is_dir():
+        _barber_push_logger.warning("Runtime static directory not found; skipping performance patches.")
+        return
+
+    patchers = {
+        "studio3d.js": _barber_optimize_studio3d,
+        "app.js": _barber_optimize_app_startup,
+        "api.js": _barber_optimize_api_requests,
+    }
+    for filename, patcher in patchers.items():
+        asset_path = js_dir / filename
+        try:
+            if not asset_path.is_file():
+                continue
+            current = asset_path.read_text(encoding="utf-8")
+            if "this.isLowEndDevice ? 1.25 : 1.5" in current or (
+                filename == "app.js" and "Keep booking controls responsive even if the Three.js CDN is slow." in current
+            ) or (
+                filename == "api.js" and "controller.abort(), 15000" in current
+            ):
+                continue
+            optimized = patcher(current)
+            asset_path.write_text(optimized, encoding="utf-8")
+            _barber_push_logger.info("Applied mobile performance optimizations to %s.", filename)
+        except Exception:
+            _barber_push_logger.exception("Could not optimize runtime asset %s.", filename)
+
+    # Put the low-cost effects profile in both static pages without intercepting HTML responses.
+    for filename in ("index.html", "barber.html"):
+        page_path = static_dir / filename
+        try:
+            if not page_path.is_file():
+                continue
+            html = page_path.read_text(encoding="utf-8")
+            if "barber-performance-profile" not in html and "</head>" in html:
+                html = html.replace("</head>", _BARBER_PERFORMANCE_PROFILE + "</head>", 1)
+                page_path.write_text(html, encoding="utf-8")
+                _barber_push_logger.info("Added device performance profile to %s.", filename)
+        except Exception:
+            _barber_push_logger.exception("Could not optimize runtime page %s.", filename)
+
+
+_barber_apply_runtime_performance_patches()
+
+
 @app.middleware("http")
 async def _barber_ui_adjustments(request, call_next):
     response = await call_next(request)
-    asset_path = request.url.path
-    is_studio_asset = asset_path.endswith("/static/js/studio3d.js")
-    is_app_asset = asset_path.endswith("/static/js/app.js")
-    is_api_asset = asset_path.endswith("/static/js/api.js")
-    if response.status_code == 200 and (is_studio_asset or is_app_asset or is_api_asset):
-        asset_body = getattr(response, "body", None)
-        if asset_body is None:
-            asset_chunks = []
-            async for chunk in response.body_iterator:
-                asset_chunks.append(chunk if isinstance(chunk, bytes) else chunk.encode("utf-8"))
-            asset_body = b"".join(asset_chunks)
-        asset_source = asset_body.decode("utf-8", errors="replace")
-        try:
-            if is_studio_asset:
-                asset_source = _barber_optimize_studio3d(asset_source)
-            elif is_app_asset:
-                asset_source = _barber_optimize_app_startup(asset_source)
-            else:
-                asset_source = _barber_optimize_api_requests(asset_source)
-        except Exception:
-            _barber_push_logger.exception("Could not apply mobile performance patch to %s.", asset_path)
-        asset_headers = {
-            key: value
-            for key, value in response.headers.items()
-            if key.lower() not in {"content-length", "content-encoding", "etag", "last-modified"}
-        }
-        asset_headers["Cache-Control"] = "public, max-age=300, stale-while-revalidate=86400"
-        return _BarberUIResponse(
-            content=asset_source,
-            status_code=response.status_code,
-            headers=asset_headers,
-            background=getattr(response, "background", None),
-            media_type=response.media_type or "application/javascript",
-        )
-
     content_type = response.headers.get("content-type", "").lower()
     if "text/html" not in content_type:
         return response
