@@ -657,24 +657,30 @@ _BARBER_PUSH_SCRIPT = r"""
     }
   }
 
-  const observer = new MutationObserver(() => {
-    ensureButton();
+  // Auth and dashboard-render events replace the old document-wide observer.
+  window.addEventListener("barber-auth-changed", () => {
+    lastToken = readToken();
+    window.setTimeout(() => {
+      ensureButton();
+      refreshStatus();
+    }, 0);
   });
-  if (document.body) observer.observe(document.body, { childList: true, subtree: true });
+  window.addEventListener("barber-dashboard-rendered", ensureButton);
 
   window.addEventListener("focus", refreshStatus);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) refreshStatus();
   });
 
+  // A low-frequency fallback only checks for an auth change.
   window.setInterval(() => {
     const token = readToken();
-    ensureButton();
-    if (token && token !== lastToken) {
+    if (token !== lastToken) {
       lastToken = token;
+      ensureButton();
       refreshStatus();
     }
-  }, 1700);
+  }, 12000);
 
   document.addEventListener("click", (event) => {
     if (event.target && event.target.closest && event.target.closest("[data-locale]")) {
@@ -683,6 +689,7 @@ _BARBER_PUSH_SCRIPT = r"""
   }, true);
 
   window.setTimeout(() => {
+    lastToken = readToken();
     ensureButton();
     refreshStatus();
   }, 500);
@@ -780,48 +787,17 @@ _BARBER_SCROLL_SCRIPT = r"""
     const body = document.body;
     if (!body) return;
     for (const el of [root, body]) {
-      el.style.setProperty('height', 'auto', 'important');
-      el.style.setProperty('overflow-y', 'auto', 'important');
       el.style.setProperty('overflow-x', 'hidden', 'important');
-    }
-    const nodes = document.querySelectorAll('body *');
-    for (const el of nodes) {
-      if (el === body || el === root) continue;
-
-      // Modal overlays and their panels must retain their fixed positioning.
-      // The action modal is used by Edit Service and Add Service.
-      if (el.matches('.modal-overlay, .modal-panel, #action-modal, #barber-modal, .toast-container')) continue;
-
-      const style = getComputedStyle(el);
-      const clipped = style.overflowY === 'hidden' || style.overflowY === 'clip';
-      const tallShell = el.clientHeight >= Math.max(240, window.innerHeight * 0.62);
-      const className = typeof el.className === 'string' ? el.className : '';
-      const namedShell = /barber|dashboard|admin|app-root|^root$/i.test((el.id || '') + ' ' + className);
-      const outerShell = el.parentElement === body;
-      const largeFixedShell = style.position === 'fixed' && tallShell && (namedShell || outerShell);
-      const overflowingShell = clipped && el.scrollHeight > el.clientHeight + 3 && (tallShell || namedShell || outerShell);
-      if (overflowingShell || largeFixedShell) {
-        el.style.setProperty('overflow-y', 'auto', 'important');
-        el.style.setProperty('overscroll-behavior-y', 'contain', 'important');
-        if (largeFixedShell) {
-          el.style.setProperty('position', 'relative', 'important');
-          el.style.setProperty('height', 'auto', 'important');
-          el.style.setProperty('max-height', 'none', 'important');
-        }
-      }
+      el.style.setProperty('overflow-y', 'auto', 'important');
+      el.style.setProperty('-webkit-overflow-scrolling', 'touch');
     }
   };
   unlockDashboardScroll();
   window.addEventListener('load', unlockDashboardScroll, { once: true });
   window.addEventListener('resize', unlockDashboardScroll, { passive: true });
-  if (document.body) {
-    new MutationObserver(unlockDashboardScroll).observe(document.body, {
-      childList: true,
-      subtree: true
-    });
-  }
 })();
 </script>
+
 """
 
 _CUSTOMER_HEADER_SCRIPT = r"""
@@ -1553,6 +1529,15 @@ _BARBER_NOTIFICATION_SCRIPT = r"""
       window.setTimeout(updateButton, 0);
     }
   }, true);
+
+  window.addEventListener('barber-auth-changed', () => {
+    const token = readToken();
+    if (token !== activeToken) {
+      resetSession();
+      activeToken = token;
+    }
+    if (token) pollBookings();
+  });
 
   window.addEventListener('focus', pollBookings);
   document.addEventListener('visibilitychange', () => {
