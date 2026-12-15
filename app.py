@@ -14,8 +14,6 @@ _payload_b64 = "".join(part.read_text(encoding="ascii").strip() for part in _par
 _source = gzip.decompress(base64.b64decode(_payload_b64)).decode("utf-8")
 exec(compile(_source, str(Path(__file__).resolve()), "exec"), globals())
 
-# Keep vertical scrolling available on the dedicated barber dashboard, even
-# when a full-height dashboard shell or a nested panel clips its content.
 from starlette.responses import Response as _BarberUIResponse
 
 _BARBER_SCROLL_STYLE = r"""
@@ -35,6 +33,27 @@ body { min-height: 100vh !important; }
 .barber-dashboard, .barber-shell, .barber-layout {
   max-height: none !important;
 }
+.barber-portal-page #action-modal {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 10000 !important;
+  align-items: center;
+  justify-content: center;
+}
+.barber-portal-page #action-modal.open {
+  display: flex !important;
+}
+.barber-portal-page #action-modal .modal-panel {
+  position: relative !important;
+  max-height: 88dvh !important;
+  overflow: hidden !important;
+}
+.barber-portal-page #action-modal .modal-body {
+  min-height: 0 !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+}
 </style>
 """
 
@@ -53,6 +72,11 @@ _BARBER_SCROLL_SCRIPT = r"""
     const nodes = document.querySelectorAll('body *');
     for (const el of nodes) {
       if (el === body || el === root) continue;
+
+      // Modal overlays and their panels must retain their fixed positioning.
+      // The action modal is used by Edit Service and Add Service.
+      if (el.matches('.modal-overlay, .modal-panel, #action-modal, #barber-modal, .toast-container')) continue;
+
       const style = getComputedStyle(el);
       const clipped = style.overflowY === 'hidden' || style.overflowY === 'clip';
       const tallShell = el.clientHeight >= Math.max(240, window.innerHeight * 0.62);
@@ -98,6 +122,16 @@ _CUSTOMER_HEADER_SCRIPT = r"""
     }
   };
   const removeBarberShortcut = () => {
+    // The customer header is populated later by app.js. Remove its generated
+    // button by ID and label whenever the header is re-rendered.
+    const topbar = document.getElementById('topbar-actions');
+    if (topbar) {
+      topbar.querySelectorAll('#btn-open-barber').forEach((el) => el.remove());
+      topbar.querySelectorAll('button').forEach((el) => {
+        const label = (el.textContent || '').trim().toLowerCase();
+        if (label === 'barber' || label === 'barber studio') el.remove();
+      });
+    }
     document.querySelectorAll('a[href], [data-href]').forEach((el) => {
       const href = el.getAttribute('href') || el.getAttribute('data-href') || '';
       if (isBarberPath(href)) el.remove();
