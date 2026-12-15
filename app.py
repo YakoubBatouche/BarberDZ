@@ -2153,6 +2153,133 @@ _CLIENT_AUTH_MOBILE_STYLE = r"""
 </style>
 """
 
+_CLIENT_AUTH_REGISTER_SCRIPT = r"""
+<script id="client-auth-register-flow">
+(() => {
+  if (window.__clientAuthRegisterFlowInstalled) return;
+  window.__clientAuthRegisterFlowInstalled = true;
+
+  const body = document.getElementById('client-modal-body');
+  if (!body) return;
+
+  const addRegistrationAction = () => {
+    const loginForm = body.querySelector('#standalone-login-form');
+    if (!loginForm || body.querySelector('#client-create-account')) return;
+
+    const switcher = document.createElement('div');
+    switcher.className = 'client-auth-switch';
+    switcher.style.cssText = 'display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:9px!important;margin:16px 0 4px!important;padding:14px 0 8px!important;border-top:1px solid rgba(212,175,122,.28)!important;text-align:center!important;color:#c3c7d0!important;';
+    const message = document.createElement('span');
+    message.textContent = "New to Barber Hacen?";
+    message.style.cssText = 'display:block!important;font-size:13px!important;color:#c3c7d0!important;';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'client-create-account';
+    button.className = 'btn btn-primary';
+    button.textContent = 'Create Account';
+    button.style.cssText = 'display:flex!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;width:100%!important;min-height:50px!important;align-items:center!important;justify-content:center!important;margin:0!important;border:1px solid rgba(212,175,122,.7)!important;border-radius:12px!important;background:linear-gradient(135deg,#e2bd82,#bd8b4e)!important;color:#171717!important;font-size:15px!important;font-weight:800!important;box-shadow:0 5px 18px rgba(212,175,122,.18)!important;cursor:pointer!important;-webkit-tap-highlight-color:transparent;';
+    button.addEventListener('click', () => showRegistration(loginForm, switcher));
+    switcher.append(message, button);
+    loginForm.insertAdjacentElement('afterend', switcher);
+  };
+
+  const showRegistration = (loginForm, switcher) => {
+    if (body.querySelector('#client-registration-panel')) return;
+    loginForm.style.display = 'none';
+    switcher.style.display = 'none';
+
+    const panel = document.createElement('section');
+    panel.id = 'client-registration-panel';
+    panel.style.cssText = 'display:block;width:100%;box-sizing:border-box;padding:4px 0 12px;';
+    panel.innerHTML =
+      '<p class="sheet-subtitle" style="margin:0 0 16px;">Create your client account to manage your bookings.</p>' +
+      '<div id="client-registration-error" aria-live="polite"></div>' +
+      '<form class="form-grid" id="client-registration-form" novalidate>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-name">Full Name</label><input class="text-input" id="client-reg-name" type="text" autocomplete="name" maxlength="100" placeholder="Enter your full name" required></div>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-phone">Phone Number</label><input class="text-input" id="client-reg-phone" type="tel" inputmode="numeric" maxlength="10" pattern="0[0-9]{9}" autocomplete="tel" placeholder="e.g. 0612345678" required></div>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-phone-confirm">Confirm Phone Number</label><input class="text-input" id="client-reg-phone-confirm" type="tel" inputmode="numeric" maxlength="10" pattern="0[0-9]{9}" placeholder="Re-enter your phone number" required></div>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-email">Email Address <span class="optional-tag">Optional</span></label><input class="text-input" id="client-reg-email" type="email" autocomplete="email" placeholder="you@example.com"></div>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-password">Password</label><input class="text-input" id="client-reg-password" type="password" autocomplete="new-password" minlength="4" placeholder="At least 4 characters" required></div>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-password-confirm">Confirm Password</label><input class="text-input" id="client-reg-password-confirm" type="password" autocomplete="new-password" minlength="4" placeholder="Re-enter your password" required></div>' +
+        '<button class="btn btn-primary" id="client-registration-submit" type="submit" style="width:100%;min-height:48px;">Create Account</button>' +
+      '</form>' +
+      '<button class="link-btn" id="client-registration-back" type="button" style="display:block;margin:16px auto 0;">Already have an account? Sign in</button>';
+    switcher.insertAdjacentElement('afterend', panel);
+
+    panel.querySelector('#client-registration-back').addEventListener('click', () => {
+      panel.remove();
+      loginForm.style.display = '';
+      switcher.style.display = 'flex';
+      const phone = document.getElementById('cl-phone');
+      if (phone) phone.focus();
+    });
+
+    panel.querySelector('#client-registration-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const value = (id) => panel.querySelector(id).value.trim();
+      const full_name = value('#client-reg-name');
+      const phone = value('#client-reg-phone');
+      const confirm_phone = value('#client-reg-phone-confirm');
+      const email = value('#client-reg-email');
+      const password = panel.querySelector('#client-reg-password').value;
+      const confirm_password = panel.querySelector('#client-reg-password-confirm').value;
+      const errorBox = panel.querySelector('#client-registration-error');
+      const submit = panel.querySelector('#client-registration-submit');
+
+      const showError = (message) => {
+        errorBox.innerHTML = '';
+        const item = document.createElement('div');
+        item.className = 'form-error-banner';
+        item.textContent = message;
+        errorBox.appendChild(item);
+      };
+
+      if (!full_name) return showError('Please enter your full name.');
+      if (!/^0[0-9]{9}$/.test(phone)) return showError('Enter a valid 10-digit phone number starting with 0.');
+      if (phone !== confirm_phone) return showError('The phone numbers do not match.');
+      if (email && !panel.querySelector('#client-reg-email').checkValidity()) return showError('Please enter a valid email address.');
+      if (password.length < 4) return showError('Your password must contain at least 4 characters.');
+      if (password !== confirm_password) return showError('The passwords do not match.');
+
+      submit.disabled = true;
+      submit.textContent = 'Creating account...';
+      errorBox.innerHTML = '';
+      try {
+        const response = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+          body: JSON.stringify({ full_name, phone, confirm_phone, email, password, confirm_password })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.ok === false) {
+          throw new Error(data.error || data.detail || 'Could not create your account. Please try again.');
+        }
+        if (!data.token) throw new Error('Your account was created, but sign-in could not be completed. Please sign in.');
+        try {
+          localStorage.setItem('lumiere_auth_token', data.token);
+        } catch (_) {
+          throw new Error('Your browser blocked account sign-in storage. Please allow site storage and try again.');
+        }
+        window.dispatchEvent(new Event('barber-auth-changed'));
+        window.location.reload();
+      } catch (error) {
+        showError(error && error.message ? error.message : 'Could not create your account. Please try again.');
+        submit.disabled = false;
+        submit.textContent = 'Create Account';
+      }
+    });
+    panel.querySelector('#client-reg-name').focus();
+  };
+
+  const observer = new MutationObserver(addRegistrationAction);
+  observer.observe(body, { childList: true, subtree: true });
+  addRegistrationAction();
+})();
+</script>
+""";
+
 _CUSTOMER_HEADER_SCRIPT = r"""
 <script id="customer-hide-barber-shortcut">
 (() => {
@@ -3038,9 +3165,9 @@ async def _barber_ui_adjustments(request, call_next):
                 1,
             )
         if "</body>" in html:
-            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + _CLIENT_PWA_SCRIPT + "</body>", 1)
+            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + _CLIENT_PWA_SCRIPT + _CLIENT_AUTH_REGISTER_SCRIPT + "</body>", 1)
         else:
-            html += _CUSTOMER_HEADER_SCRIPT + _CLIENT_PWA_SCRIPT
+            html += _CUSTOMER_HEADER_SCRIPT + _CLIENT_PWA_SCRIPT + _CLIENT_AUTH_REGISTER_SCRIPT
 
     headers = {
         key: value
