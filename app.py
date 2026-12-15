@@ -1119,8 +1119,6 @@ async def _client_manifest():
             "background_color": "#D99A18",
             "theme_color": "#D99A18",
             "icons": [
-                {"src": "/client-icon-192.png?v=gold-scissors-1", "sizes": "192x192", "type": "image/png", "purpose": "any"},
-                {"src": "/client-icon-512.png?v=gold-scissors-1", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
                 {"src": "/client-icon.svg?v=gold-scissors-1", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
             ],
         },
@@ -1128,176 +1126,8 @@ async def _client_manifest():
     )
 
 
-import math as _client_icon_math
-import struct as _client_icon_struct
-import zlib as _client_icon_zlib
-
-
-def _client_render_gold_barber_icon(size=192):
-    scale = size / 192.0
-    pixels = [bytearray(size * 3) for _ in range(size)]
-
-    def point(x, y):
-        return int(round(x * scale)), int(round(y * scale))
-
-    def set_pixel(x, y, color):
-        if 0 <= x < size and 0 <= y < size:
-            offset = x * 3
-            pixels[y][offset:offset + 3] = bytes(color)
-
-    # Warm metallic-gold background with a soft top-left highlight.
-    for y in range(size):
-        ny = y / max(1, size - 1)
-        for x in range(size):
-            nx = x / max(1, size - 1)
-            dx = (nx - 0.34) / 0.9
-            dy = (ny - 0.20) / 0.95
-            glow = max(0.0, 1.0 - (dx * dx + dy * dy) ** 0.5)
-            edge = min(nx, ny, 1.0 - nx, 1.0 - ny)
-            shade = max(0.0, min(1.0, edge * 5.0))
-            color = (
-                min(255, int(132 + 118 * glow + 9 * shade)),
-                min(255, int(72 + 113 * glow + 42 * shade)),
-                min(255, int(4 + 38 * glow + 18 * shade)),
-            )
-            set_pixel(x, y, color)
-
-    def line(x1, y1, x2, y2, color, width=1):
-        x1, y1 = point(x1, y1)
-        x2, y2 = point(x2, y2)
-        w = max(1.0, width * scale)
-        radius = w / 2.0
-        min_x = max(0, int(min(x1, x2) - radius - 1))
-        max_x = min(size - 1, int(max(x1, x2) + radius + 1))
-        min_y = max(0, int(min(y1, y2) - radius - 1))
-        max_y = min(size - 1, int(max(y1, y2) + radius + 1))
-        dx, dy = x2 - x1, y2 - y1
-        length_sq = dx * dx + dy * dy
-        for py in range(min_y, max_y + 1):
-            for px in range(min_x, max_x + 1):
-                if length_sq == 0:
-                    t = 0.0
-                else:
-                    t = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / length_sq))
-                qx, qy = x1 + t * dx, y1 + t * dy
-                if (px - qx) ** 2 + (py - qy) ** 2 <= radius * radius:
-                    set_pixel(px, py, color)
-
-    def polygon(points, fill, outline=None, width=1):
-        scaled = [point(x, y) for x, y in points]
-        min_x = max(0, min(p[0] for p in scaled))
-        max_x = min(size - 1, max(p[0] for p in scaled))
-        min_y = max(0, min(p[1] for p in scaled))
-        max_y = min(size - 1, max(p[1] for p in scaled))
-        for py in range(min_y, max_y + 1):
-            for px in range(min_x, max_x + 1):
-                inside = False
-                j = len(scaled) - 1
-                for i in range(len(scaled)):
-                    xi, yi = scaled[i]
-                    xj, yj = scaled[j]
-                    if ((yi > py) != (yj > py)) and (
-                        px < (xj - xi) * (py - yi) / ((yj - yi) or 1e-9) + xi
-                    ):
-                        inside = not inside
-                    j = i
-                if inside:
-                    set_pixel(px, py, fill)
-        if outline:
-            for i in range(len(scaled)):
-                a, b = scaled[i], scaled[(i + 1) % len(scaled)]
-                line(a[0] / scale, a[1] / scale, b[0] / scale, b[1] / scale, outline, width)
-
-    def ellipse(cx, cy, rx, ry, fill=None, outline=None, width=1):
-        cx, cy = point(cx, cy)
-        rx, ry = max(1, int(rx * scale)), max(1, int(ry * scale))
-        border = max(1.0, width * scale)
-        min_x, max_x = max(0, cx - rx - 1), min(size - 1, cx + rx + 1)
-        min_y, max_y = max(0, cy - ry - 1), min(size - 1, cy + ry + 1)
-        for py in range(min_y, max_y + 1):
-            for px in range(min_x, max_x + 1):
-                d = ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2
-                if d <= 1.0 and fill:
-                    set_pixel(px, py, fill)
-                elif outline and d <= 1.0 and d >= max(0.0, 1.0 - border / max(1, min(rx, ry)) * 2):
-                    set_pixel(px, py, outline)
-
-    # Fine inset frame and decorative ring.
-    line(22, 12, 170, 12, (255, 235, 155), 2)
-    line(22, 180, 170, 180, (105, 54, 3), 2)
-    ellipse(96, 96, 68, 68, None, (255, 222, 127), 2)
-    ellipse(96, 96, 63, 63, None, (124, 69, 5), 1)
-
-    # Barber pole cylinder with clipped diagonal red / white / blue stripes.
-    for y in range(38, 155):
-        for x in range(75, 117):
-            if ((x - 96) / 19.0) ** 2 + ((y - 96) / 59.0) ** 4 > 1.12:
-                continue
-            stripe = (x - 0.48 * y + 112) % 28
-            if stripe < 10:
-                c = (190, 24, 34)
-            elif stripe < 20:
-                c = (245, 244, 224)
-            else:
-                c = (18, 54, 100)
-            highlight = max(0.0, 1.0 - abs(x - 84) / 14.0)
-            c = tuple(min(255, int(v + (255 - v) * highlight * 0.22)) for v in c)
-            set_pixel(x, y, c)
-    line(77, 47, 77, 143, (92, 47, 4), 3)
-    line(79, 43, 79, 145, (255, 248, 204), 2)
-    line(114, 44, 114, 146, (92, 47, 4), 3)
-
-    # Metallic top and bottom caps.
-    ellipse(96, 43, 23, 13, (145, 82, 5), (91, 48, 3), 3)
-    ellipse(96, 41, 19, 9, (244, 193, 73), (255, 235, 157), 2)
-    line(77, 49, 115, 49, (255, 245, 185), 3)
-    ellipse(96, 151, 23, 13, (145, 82, 5), (91, 48, 3), 3)
-    ellipse(96, 148, 19, 9, (230, 168, 45), (255, 235, 157), 2)
-    line(78, 143, 114, 143, (255, 239, 162), 3)
-
-    # Scissor blades, crossing cleanly over the pole.
-    blade = (245, 205, 105)
-    dark_gold = (104, 56, 4)
-    shine = (255, 246, 194)
-    polygon([(17, 36), (91, 91), (105, 108), (92, 106), (50, 75)], blade, dark_gold, 3)
-    polygon([(175, 36), (101, 91), (87, 108), (100, 106), (142, 75)], blade, dark_gold, 3)
-    line(24, 41, 91, 96, shine, 2)
-    line(168, 41, 101, 96, shine, 2)
-
-    # Handles and finger rings.
-    line(96, 105, 62, 136, (112, 63, 5), 10)
-    line(96, 105, 130, 136, (112, 63, 5), 10)
-    line(96, 104, 62, 135, (255, 224, 132), 5)
-    line(96, 104, 130, 135, (255, 224, 132), 5)
-    ellipse(49, 143, 20, 23, (126, 72, 5), (84, 43, 2), 4)
-    ellipse(49, 143, 13, 16, (222, 160, 42), (255, 233, 154), 3)
-    ellipse(143, 143, 20, 23, (126, 72, 5), (84, 43, 2), 4)
-    ellipse(143, 143, 13, 16, (222, 160, 42), (255, 233, 154), 3)
-
-    # Raised gold pivot.
-    ellipse(96, 105, 10, 10, (105, 57, 4), (255, 225, 134), 3)
-    ellipse(96, 104, 6, 6, (240, 190, 79), (255, 249, 206), 1)
-    line(93, 101, 99, 107, (113, 68, 8), 1)
-    line(99, 101, 93, 107, (113, 68, 8), 1)
-
-    raw = b"".join(b"\x00" + bytes(row) for row in pixels)
-
-    def chunk(tag, data):
-        return (
-            _client_icon_struct.pack("!I", len(data))
-            + tag + data
-            + _client_icon_struct.pack("!I", _client_icon_zlib.crc32(tag + data) & 0xffffffff)
-        )
-
-    png = b"\x89PNG\r\n\x1a\n"
-    png += chunk(b"IHDR", _client_icon_struct.pack("!2I5B", size, size, 8, 2, 0, 0, 0))
-    png += chunk(b"IDAT", _client_icon_zlib.compress(raw, 9))
-    png += chunk(b"IEND", b"")
-    return png
-
-
-_CLIENT_PWA_ICON_192 = _client_render_gold_barber_icon(192)
-_CLIENT_PWA_ICON_512 = _client_render_gold_barber_icon(512)
+_CLIENT_PWA_ICON_192 = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAIAAADdvvtQAAACHUlEQVR42u3cwQnAIAxAUUcoeOjiDuUi7tERCsVKEh78ASS+g4dgu/otfa4ZgQASQAJIAEkACSABJIAkgASQABJAEkACSKkBrTlUOIAEkAASQO+APCFrBJAAEkACCCCAABJAAkgAAQQQQAJIAAkggAACSAAJIAEEEEAACSABJIBiDyXjsjpAAAEEEEAAAQQQQAABBBBAAAEEEEAAAQQQQAABBBBAAAEEEEAAAQQQQABVBpT9wiKfHyCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCDnBwgggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAADp1AT6YAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIAtlFsoAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggJwfIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAggggAACCCCAAAIIIIAAAgig/y7AB1MAAQQQQAABBBBAAAEEEEAAAQQQQAABBBBAAAEEEEAAAQQQQAABBBBAAAEUF5AAEkAAAQSQABJAAsjoAQJIAAkgASSAAAIIIAEkgAQQQAABJIAEkAACCKDdgFQvgASQABJAEkACSAAJIAkgASSABJAEkAASQAJIAEkACSAl6wEiP+6HvJj2QgAAAABJRU5ErkJggg==")
+_CLIENT_PWA_ICON_512 = base64.b64decode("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EgAEAAEQAAFAABAAARAABAABEAABQAAQAAEQAAQAARAAAUAA/DAFQAAEAAHwwxQAARAABMAPUwAEQAAQAD9MAfDKAQEQAAEABEAABAAQAAHwjAABEAAAARAAAAEQAAABEAAAARAAAPdNAADcNwEAcN8EAEAAfCAAAfCBAATABwIQAAEAEAABABAAAQAQAAEAEAABABAAAQAEQAAEABAAARAAQAAEQAAAARAAAQAEQAAEABAAARAAQAAEAEAABABAAAQAQAAEAEAABABAAAQAwH0TAAD3TQAA3DcBABAAHwhAAHwgAAEQAAABEAAAARAAAAEQAAABEAAAARAAQAAEQAAAARAAAQAEQAAEABAAARAAQAAEQAAAARAAAQAEQAC8JEAABABAAAQAQAAEAEAABABAAOoEAKAqAQAQAAEAEAABABAAAQAQAAEAEAABABAAAQAQAAEAEAABABAAAQAQAAEAEIAbAgCAAAAgAAAIAAACAIAAACAAAAgAAAIAgAAAIAAACACAAPgEAAIAgAAAIAAACAAAAgCAAAAgAAAIAAACAIAAACAAAAgAAAIAgAAAIAAACAAAAgCAAAAgAAAIAAACAIAAACAAAAIAgAAAIAAACAAAAgCAAAAQ6wDmWbTW9ymWEgAAAABJRU5ErkJggg==")
 
 
 @app.get("/client-icon-192.png")
@@ -3251,7 +3081,7 @@ async def _barber_ui_adjustments(request, call_next):
         if "</head>" in html:
             html = html.replace(
                 "</head>",
-                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#D99A18"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="الحلاق حسان"><link rel="apple-touch-icon" sizes="192x192" href="/client-icon-192.png?v=gold-scissors-1"></head>',
+                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#D99A18"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="الحلاق حسان"><link rel="apple-touch-icon" href="/client-icon.svg?v=gold-scissors-1"></head>',
                 1,
             )
         if "</body>" in html:
