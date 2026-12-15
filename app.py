@@ -431,6 +431,401 @@ _QAZA_NOTICE_SCRIPT = r"""
 })();
 </script>
 """
+_BARBER_NOTIFICATION_STYLE = r"""
+
+<style id="barber-notification-sound-style">
+#barber-notification-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 40px;
+  margin-inline-start: auto;
+  padding: 0 13px;
+  border: 1px solid rgba(212,175,122,.42);
+  border-radius: 999px;
+  background: rgba(212,175,122,.10);
+  color: #f0d5ad;
+  font: inherit;
+  font-size: .76rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, color .18s ease, transform .18s ease;
+}
+#barber-notification-toggle:hover {
+  border-color: rgba(240,213,173,.78);
+  background: rgba(212,175,122,.17);
+  transform: translateY(-1px);
+}
+#barber-notification-toggle.is-enabled {
+  border-color: rgba(111,203,157,.48);
+  background: rgba(60,150,103,.15);
+  color: #a9edc6;
+}
+#barber-notification-toggle:focus-visible {
+  outline: 2px solid #e5c18c;
+  outline-offset: 3px;
+}
+#barber-notification-toggle:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+  transform: none;
+}
+#barber-notification-toggle .barber-sound-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: rgba(212,175,122,.13);
+  font-size: 13px;
+}
+#barber-notification-toggle.is-enabled .barber-sound-icon {
+  background: rgba(111,203,157,.16);
+}
+#barber-new-booking-toast {
+  position: fixed;
+  z-index: 12000;
+  inset-inline-end: 18px;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: min(360px, calc(100vw - 36px));
+  padding: 14px 16px;
+  border: 1px solid rgba(212,175,122,.38);
+  border-radius: 16px;
+  background: rgba(17,20,27,.96);
+  color: #f4eee4;
+  box-shadow: 0 16px 44px rgba(0,0,0,.38);
+  font: inherit;
+  font-size: .88rem;
+  line-height: 1.55;
+  opacity: 0;
+  transform: translateY(9px);
+  transition: opacity .2s ease, transform .2s ease;
+  pointer-events: none;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+#barber-new-booking-toast.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (max-width: 520px) {
+  #barber-notification-toggle {
+    min-height: 36px;
+    gap: 6px;
+    padding: 0 9px;
+    font-size: .67rem;
+  }
+  #barber-notification-toggle .barber-sound-icon {
+    width: 17px;
+    height: 17px;
+  }
+  .barber-portal-page #barber-modal .modal-header {
+    gap: 8px;
+  }
+}
+</style>
+
+"""
+
+_BARBER_NOTIFICATION_SCRIPT = r"""
+
+<script id="barber-notification-sound-script">
+(() => {
+  if (window.__barberOrderSoundInstalled) return;
+  window.__barberOrderSoundInstalled = true;
+
+  const TOKEN_KEY = 'lumiere_auth_token';
+  const POLL_MS = 10000;
+  const labels = {
+    ar: {
+      enable: 'تفعيل صوت الحجوزات',
+      enabled: 'الصوت مفعّل',
+      disable: 'إيقاف الصوت',
+      unavailable: 'الصوت غير مدعوم',
+      one: 'وصل حجز جديد',
+      many: 'حجوزات جديدة'
+    },
+    fr: {
+      enable: 'Activer le son',
+      enabled: 'Son activé',
+      disable: 'Désactiver le son',
+      unavailable: 'Son non disponible',
+      one: 'Nouvelle réservation reçue',
+      many: 'nouvelles réservations'
+    },
+    en: {
+      enable: 'Enable order sound',
+      enabled: 'Sound is on',
+      disable: 'Turn sound off',
+      unavailable: 'Sound unavailable',
+      one: 'New booking received',
+      many: 'new bookings'
+    }
+  };
+
+  let activeToken = '';
+  let baselineReady = false;
+  let requestInFlight = false;
+  let soundEnabled = false;
+  let audioContext = null;
+  let button = null;
+  let toastTimer = null;
+  const seenBookingIds = new Set();
+
+  const locale = () => {
+    const value = (document.documentElement.lang || 'en').toLowerCase();
+    return value.startsWith('ar') ? 'ar' : value.startsWith('fr') ? 'fr' : 'en';
+  };
+
+  const copy = () => labels[locale()];
+
+  const readToken = () => {
+    try {
+      return localStorage.getItem(TOKEN_KEY) || '';
+    } catch (_) {
+      return '';
+    }
+  };
+
+  const updateButton = () => {
+    if (!button) return;
+    const text = copy();
+    const isArmed = soundEnabled && audioContext && audioContext.state === 'running';
+    button.classList.toggle('is-enabled', Boolean(isArmed));
+    button.setAttribute('aria-pressed', String(Boolean(isArmed)));
+    button.innerHTML =
+      '<span class="barber-sound-icon" aria-hidden="true">' + (isArmed ? '♫' : '♪') + '</span>' +
+      '<span>' + (isArmed ? text.enabled : text.enable) + '</span>';
+    button.title = isArmed ? text.disable : text.enable;
+  };
+
+  const hideButton = () => {
+    if (button) {
+      button.remove();
+      button = null;
+    }
+  };
+
+  const ensureButton = () => {
+    const header = document.querySelector('#barber-modal .modal-header');
+    if (!header) return;
+    const closeButton = document.getElementById('barber-modal-close');
+
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.id = 'barber-notification-toggle';
+      button.addEventListener('click', toggleSound);
+    }
+    if (!button.isConnected) {
+      if (closeButton && closeButton.parentElement === header) {
+        header.insertBefore(button, closeButton);
+      } else {
+        header.appendChild(button);
+      }
+    }
+    updateButton();
+  };
+
+  const playChime = () => {
+    if (!soundEnabled || !audioContext || audioContext.state !== 'running') return;
+    const now = audioContext.currentTime;
+    const notes = [
+      { frequency: 784, offset: 0 },
+      { frequency: 988, offset: 0.16 },
+      { frequency: 1174, offset: 0.32 }
+    ];
+
+    notes.forEach((note) => {
+      const oscillator = audioContext.createOscillator();
+      const gain = audioContext.createGain();
+      const start = now + note.offset;
+      oscillator.type = 'sine';
+      oscillator.frequency.setValueAtTime(note.frequency, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.095, start + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.34);
+      oscillator.connect(gain);
+      gain.connect(audioContext.destination);
+      oscillator.start(start);
+      oscillator.stop(start + 0.36);
+    });
+  };
+
+  async function toggleSound() {
+    if (soundEnabled) {
+      soundEnabled = false;
+      updateButton();
+      return;
+    }
+
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) {
+      if (button) {
+        button.disabled = true;
+        button.textContent = copy().unavailable;
+      }
+      return;
+    }
+
+    try {
+      if (!audioContext || audioContext.state === 'closed') {
+        audioContext = new AudioContextClass();
+      }
+      await audioContext.resume();
+      if (audioContext.state !== 'running') {
+        throw new Error('Browser audio is still blocked');
+      }
+      soundEnabled = true;
+      updateButton();
+      playChime();
+    } catch (_) {
+      soundEnabled = false;
+      updateButton();
+    }
+  }
+
+  const showNewBookingToast = (bookings) => {
+    const text = copy();
+    const toast = document.createElement('div');
+    toast.id = 'barber-new-booking-toast';
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('aria-live', 'polite');
+    toast.dir = locale() === 'ar' ? 'rtl' : 'ltr';
+
+    if (bookings.length === 1) {
+      const reference = bookings[0].ref_code || bookings[0].id || '';
+      toast.textContent = text.one + (reference ? ' · ' + String(reference) : '');
+    } else {
+      toast.textContent = String(bookings.length) + ' ' + text.many;
+    }
+
+    const previous = document.getElementById('barber-new-booking-toast');
+    if (previous) previous.remove();
+    document.body.appendChild(toast);
+    window.requestAnimationFrame(() => toast.classList.add('is-visible'));
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      toast.classList.remove('is-visible');
+      window.setTimeout(() => toast.remove(), 250);
+    }, 6500);
+  };
+
+  const resetSession = () => {
+    activeToken = '';
+    baselineReady = false;
+    seenBookingIds.clear();
+    soundEnabled = false;
+    hideButton();
+    if (audioContext && audioContext.state !== 'closed') {
+      audioContext.close().catch(() => {});
+    }
+    audioContext = null;
+  };
+
+  const bookingKey = (booking) => {
+    if (!booking) return '';
+    const value = booking.id !== undefined && booking.id !== null
+      ? booking.id
+      : booking.ref_code;
+    return value === undefined || value === null ? '' : String(value);
+  };
+
+  async function pollBookings() {
+    if (requestInFlight || !navigator.onLine) return;
+    const token = readToken();
+
+    if (!token) {
+      if (activeToken) resetSession();
+      return;
+    }
+
+    if (token !== activeToken) {
+      resetSession();
+      activeToken = token;
+    }
+
+    requestInFlight = true;
+    try {
+      const response = await fetch('/api/barber/bookings', {
+        method: 'GET',
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'Accept': 'application/json'
+        },
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+
+      if (response.status === 401 || response.status === 403) {
+        resetSession();
+        return;
+      }
+      if (!response.ok) return;
+
+      const payload = await response.json();
+      if (payload.ok === false || !Array.isArray(payload.bookings)) return;
+
+      ensureButton();
+
+      if (!baselineReady) {
+        payload.bookings.forEach((booking) => {
+          const key = bookingKey(booking);
+          if (key) seenBookingIds.add(key);
+        });
+        baselineReady = true;
+        return;
+      }
+
+      const newBookings = [];
+      payload.bookings.forEach((booking) => {
+        const key = bookingKey(booking);
+        if (!key || seenBookingIds.has(key)) return;
+        seenBookingIds.add(key);
+        newBookings.push(booking);
+      });
+
+      if (newBookings.length) {
+        if (soundEnabled && audioContext) {
+          if (audioContext.state === 'running') {
+            playChime();
+          } else {
+            audioContext.resume().then(() => {
+              if (soundEnabled) playChime();
+            }).catch(() => {});
+          }
+        }
+        showNewBookingToast(newBookings);
+      }
+    } catch (_) {
+      // Network interruptions are retried on the next polling cycle.
+    } finally {
+      requestInFlight = false;
+    }
+  }
+
+  document.addEventListener('click', (event) => {
+    if (event.target && event.target.closest && event.target.closest('[data-locale]')) {
+      window.setTimeout(updateButton, 0);
+    }
+  }, true);
+
+  window.addEventListener('focus', pollBookings);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) pollBookings();
+  });
+
+  window.setInterval(pollBookings, POLL_MS);
+  window.setTimeout(pollBookings, 1200);
+})();
+</script>
+
+"""
+
 @app.middleware("http")
 async def _barber_ui_adjustments(request, call_next):
     response = await call_next(request)
@@ -453,13 +848,13 @@ async def _barber_ui_adjustments(request, call_next):
 
     if is_barber_page:
         if "</head>" in html:
-            html = html.replace("</head>", _BARBER_SCROLL_STYLE + "</head>", 1)
+            html = html.replace("</head>", _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + "</head>", 1)
         else:
-            html = _BARBER_SCROLL_STYLE + html
+            html = _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + html
         if "</body>" in html:
-            html = html.replace("</body>", _BARBER_SCROLL_SCRIPT + "</body>", 1)
+            html = html.replace("</body>", _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + "</body>", 1)
         else:
-            html += _BARBER_SCROLL_SCRIPT
+            html += _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT
     else:
         if "</body>" in html:
             html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + "</body>", 1)
