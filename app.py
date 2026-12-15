@@ -16,6 +16,721 @@ exec(compile(_source, str(Path(__file__).resolve()), "exec"), globals())
 
 from starlette.responses import Response as _BarberUIResponse
 
+import json as _barber_json
+import logging as _barber_logging
+import os as _barber_os
+import tempfile as _barber_tempfile
+from datetime import datetime as _barber_datetime
+
+from fastapi import HTTPException as _BarberHTTPException, Request as _BarberRequest
+from fastapi.responses import JSONResponse as _BarberJSONResponse
+import db as _barber_push_db
+
+_barber_push_logger = _barber_logging.getLogger("barber.push")
+
+
+def _require_barber_for_push(request: _BarberRequest):
+    authorization = request.headers.get("authorization", "")
+    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    token = token or request.cookies.get("lumiere_token", "")
+    user = _barber_push_db.get_user_by_token(token)
+    if not user:
+        raise _BarberHTTPException(status_code=401, detail="Authentication required.")
+    if user.get("role") != "barber":
+        raise _BarberHTTPException(status_code=403, detail="Barber admin privileges required.")
+    return user
+
+
+def _ensure_barber_push_schema():
+    with _barber_push_db.get_connection() as conn:
+        if _barber_push_db.is_postgres():
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS barber_push_subscriptions (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    endpoint TEXT NOT NULL UNIQUE,
+                    subscription_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+        else:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS barber_push_subscriptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    endpoint TEXT NOT NULL UNIQUE,
+                    subscription_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_barber_push_user
+            ON barber_push_subscriptions (user_id)
+        """)
+
+
+async def _send_barber_push(payload):
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    if not public_key or not private_key:
+        _barber_push_logger.error("Push delivery is not configured: missing VAPID environment.")
+        return {"sent": 0, "total": 0, "configured": False}
+
+    try:
+        _ensure_barber_push_schema()
+        with _barber_push_db.get_connection() as conn:
+            rows = conn.execute(
+                "SELECT id, subscription_json FROM barber_push_subscriptions ORDER BY id ASC"
+            ).fetchall()
+        subscriptions = [dict(row) for row in rows]
+    except Exception:
+        _barber_push_logger.exception("Could not load barber push subscriptions.")
+        return {"sent": 0, "total": 0, "configured": True}
+
+    if not subscriptions:
+        return {"sent": 0, "total": 0, "configured": True}
+
+    try:
+        from pywebpush import webpush_async, WebPushException
+    except Exception:
+        _barber_push_logger.exception("pywebpush is not available in this deployment.")
+        return {"sent": 0, "total": len(subscriptions), "configured": False}
+
+    private_key_path = None
+    sent = 0
+    try:
+        with _barber_tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".pem", prefix="barber-vapid-", delete=False
+        ) as key_file:
+            key_file.write(private_key)
+            key_file.flush()
+            private_key_path = key_file.name
+        try:
+            _barber_os.chmod(private_key_path, 0o600)
+        except Exception:
+            pass
+
+        for row in subscriptions:
+            try:
+                subscription = _barber_json.loads(row["subscription_json"])
+                await webpush_async(
+                    subscription_info=subscription,
+                    data=_barber_json.dumps(payload, ensure_ascii=False),
+                    vapid_private_key=private_key_path,
+                    vapid_claims={
+                        "sub": _barber_os.environ.get(
+                            "BARBER_PUSH_SUBJECT", "mailto:barber.hacen@barberdz.app"
+                        )
+                    },
+                    ttl=300,
+                    timeout=10,
+                )
+                sent += 1
+            except WebPushException as exc:
+                status = getattr(exc, "status_code", None)
+                if status in (404, 410):
+                    try:
+                        with _barber_push_db.get_connection() as conn:
+                            conn.execute(
+                                "DELETE FROM barber_push_subscriptions WHERE id = ?",
+                                (row["id"],),
+                            )
+                    except Exception:
+                        _barber_push_logger.exception("Could not remove an expired push subscription.")
+                else:
+                    _barber_push_logger.warning("Push provider rejected a notification (status %s).", status)
+            except Exception:
+                _barber_push_logger.exception("Could not deliver a barber push notification.")
+    finally:
+        if private_key_path:
+            try:
+                _barber_os.unlink(private_key_path)
+            except Exception:
+                pass
+
+    return {"sent": sent, "total": len(subscriptions), "configured": True}
+
+
+@app.get("/api/barber/push/public-key")
+async def _barber_push_public_key(request: _BarberRequest):
+    _require_barber_for_push(request)
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    if not public_key:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "Background notifications are not configured yet."},
+            status_code=503,
+        )
+    return {"ok": True, "public_key": public_key}
+
+
+@app.get("/api/barber/push/status")
+async def _barber_push_status(request: _BarberRequest):
+    user = _require_barber_for_push(request)
+    _ensure_barber_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) AS c FROM barber_push_subscriptions WHERE user_id = ?",
+            (user["id"],),
+        ).fetchone()["c"]
+    return {
+        "ok": True,
+        "enabled": int(count or 0) > 0,
+        "subscription_count": int(count or 0),
+        "configured": bool(
+            _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+            and _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+        ),
+    }
+
+
+@app.post("/api/barber/push/subscribe")
+async def _barber_push_subscribe(request: _BarberRequest):
+    user = _require_barber_for_push(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    endpoint = str(data.get("endpoint", "")).strip()
+    keys = data.get("keys") if isinstance(data.get("keys"), dict) else {}
+    p256dh = str(keys.get("p256dh", "")).strip()
+    auth = str(keys.get("auth", "")).strip()
+    if not endpoint.startswith("https://") or len(endpoint) > 4096 or not p256dh or not auth:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "The browser returned an invalid push subscription."},
+            status_code=400,
+        )
+
+    subscription = {"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}}
+    serialized = _barber_json.dumps(subscription, separators=(",", ":"))
+    now = _barber_datetime.utcnow().isoformat(timespec="seconds")
+    _ensure_barber_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO barber_push_subscriptions
+                (user_id, endpoint, subscription_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (endpoint) DO UPDATE SET
+                user_id = EXCLUDED.user_id,
+                subscription_json = EXCLUDED.subscription_json,
+                updated_at = EXCLUDED.updated_at
+            """,
+            (user["id"], endpoint, serialized, now, now),
+        )
+    return {"ok": True, "subscribed": True}
+
+
+@app.delete("/api/barber/push/subscribe")
+async def _barber_push_unsubscribe(request: _BarberRequest):
+    user = _require_barber_for_push(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    endpoint = str(data.get("endpoint", "")).strip()
+    _ensure_barber_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        if endpoint:
+            conn.execute(
+                "DELETE FROM barber_push_subscriptions WHERE user_id = ? AND endpoint = ?",
+                (user["id"], endpoint),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM barber_push_subscriptions WHERE user_id = ?",
+                (user["id"],),
+            )
+    return {"ok": True, "unsubscribed": True}
+
+
+@app.post("/api/barber/push/test")
+async def _barber_push_test(request: _BarberRequest):
+    _require_barber_for_push(request)
+    result = await _send_barber_push({
+        "title": "Barber Hacen · Background alerts",
+        "body": "Your phone is ready to receive new booking notifications.",
+        "url": "/barber",
+        "tag": "barber-push-test",
+        "vibrate": [250, 120, 250, 120, 550],
+    })
+    if not result["configured"]:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "Push delivery is not configured on the server."},
+            status_code=503,
+        )
+    if result["sent"] < 1:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "No active phone subscription was found. Enable background alerts again."},
+            status_code=409,
+        )
+    return {"ok": True, "sent": result["sent"]}
+
+
+_BARBER_PUSH_SERVICE_WORKER = r"""
+const BARBER_HOME = "/barber";
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (_) {
+    payload = { body: event.data ? event.data.text() : "A new appointment was booked." };
+  }
+
+  const title = payload.title || "New booking · Barber Hacen";
+  const options = {
+    body: payload.body || "A new appointment has just been booked.",
+    icon: "/barber-icon.svg",
+    badge: "/barber-icon.svg",
+    tag: payload.tag || ("barber-booking-" + Date.now()),
+    renotify: true,
+    requireInteraction: true,
+    silent: false,
+    vibrate: Array.isArray(payload.vibrate) ? payload.vibrate : [250, 120, 250, 120, 550],
+    data: { url: payload.url || BARBER_HOME }
+  };
+
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(
+    (event.notification.data && event.notification.data.url) || BARBER_HOME,
+    self.location.origin
+  ).href;
+
+  event.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
+      for (const client of windows) {
+        if ("focus" in client) {
+          try {
+            if ("navigate" in client && client.url !== target) await client.navigate(target);
+            return client.focus();
+          } catch (_) {}
+        }
+      }
+      return clients.openWindow(target);
+    })
+  );
+});
+"""
+
+
+@app.get("/barber-sw.js")
+async def _barber_service_worker():
+    return _BarberUIResponse(
+        content=_BARBER_PUSH_SERVICE_WORKER,
+        media_type="application/javascript",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Service-Worker-Allowed": "/",
+        },
+    )
+
+
+@app.get("/barber-manifest.webmanifest")
+async def _barber_manifest():
+    return _BarberJSONResponse({
+        "id": "/barber",
+        "name": "Barber Hacen · Barber Dashboard",
+        "short_name": "Barber Hacen",
+        "description": "Barber Hacen booking and appointment dashboard.",
+        "start_url": "/barber?source=installed-app",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#0b0d12",
+        "theme_color": "#0b0d12",
+        "icons": [
+            {"src": "/barber-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}
+        ],
+    })
+
+
+@app.get("/barber-icon.svg")
+async def _barber_icon():
+    svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+      <rect width="512" height="512" rx="112" fill="#0b0d12"/>
+      <rect x="22" y="22" width="468" height="468" rx="96" fill="none" stroke="#d4af7a" stroke-width="12"/>
+      <path d="M128 364V148h52l76 112 76-112h52v216h-52V229l-76 111-76-111v135z" fill="#f0d5ad"/>
+      <circle cx="256" cy="412" r="12" fill="#d4af7a"/>
+    </svg>"""
+    return _BarberUIResponse(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def _barber_send_booking_push_middleware(request: _BarberRequest, call_next):
+    response = await call_next(request)
+    if request.method != "POST" or request.url.path != "/api/bookings" or response.status_code != 201:
+        return response
+
+    body = getattr(response, "body", None)
+    if body is None:
+        chunks = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk if isinstance(chunk, bytes) else chunk.encode("utf-8"))
+        body = b"".join(chunks)
+
+    try:
+        result = _barber_json.loads(body.decode("utf-8"))
+        booking = result.get("booking") if result.get("ok") else None
+        if booking:
+            booking_date = str(booking.get("booking_date", ""))
+            booking_time = str(booking.get("booking_time", ""))
+            ref = str(booking.get("ref_code", booking.get("id", "")))
+            await _send_barber_push({
+                "title": "New booking · Barber Hacen",
+                "body": "A new appointment was booked for " + booking_date + " at " + booking_time + ".",
+                "url": "/barber",
+                "tag": "barber-booking-" + ref,
+                "vibrate": [300, 120, 300, 120, 650],
+            })
+    except Exception:
+        _barber_push_logger.exception("A new booking was saved, but its push notification could not be sent.")
+
+    headers = {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower() not in {"content-length", "content-encoding", "transfer-encoding"}
+    }
+    return _BarberUIResponse(
+        content=body,
+        status_code=response.status_code,
+        headers=headers,
+        background=getattr(response, "background", None),
+        media_type=response.media_type,
+    )
+
+
+
+_BARBER_PUSH_STYLE = r"""
+<style id="barber-background-push-style">
+#barber-push-toggle {
+  display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;gap:7px;
+  min-height:40px;margin-inline-start:7px;padding:0 13px;border:1px solid rgba(111,176,222,.46);
+  border-radius:999px;background:rgba(70,137,189,.12);color:#c7e6ff;font:inherit;
+  font-size:.74rem;font-weight:700;line-height:1.2;white-space:nowrap;cursor:pointer;
+  transition:background .18s ease,border-color .18s ease,transform .18s ease;
+}
+#barber-push-toggle:hover{border-color:rgba(161,211,248,.8);background:rgba(70,137,189,.2);transform:translateY(-1px)}
+#barber-push-toggle.is-enabled{border-color:rgba(111,203,157,.5);background:rgba(60,150,103,.14);color:#a9edc6}
+#barber-push-toggle:disabled{opacity:.58;cursor:wait;transform:none}
+#barber-push-toggle:focus-visible{outline:2px solid #a1d3f8;outline-offset:3px}
+#barber-push-toggle .barber-push-icon{font-size:15px}
+@media(max-width:520px){#barber-push-toggle{min-height:36px;gap:5px;margin-inline-start:2px;padding:0 8px;font-size:.64rem}}
+</style>
+"""
+
+
+_BARBER_PUSH_SCRIPT = r"""
+
+<script id="barber-background-push-script">
+(() => {
+  if (window.__barberBackgroundPushInstalled) return;
+  window.__barberBackgroundPushInstalled = true;
+
+  const TOKEN_KEY = "lumiere_auth_token";
+  const copy = {
+    ar: {
+      enable: "تفعيل تنبيهات الهاتف",
+      enabled: "تنبيهات الهاتف مفعّلة",
+      working: "جارٍ التفعيل...",
+      disable: "إيقاف تنبيهات الهاتف",
+      denied: "اسمح بالإشعارات من إعدادات Chrome",
+      unsupported: "الإشعارات غير مدعومة في هذا المتصفح",
+      success: "تم تفعيل إشعارات الهاتف. أرسلنا إشعار اختبار.",
+      disabled: "تم إيقاف تنبيهات الهاتف.",
+      failed: "تعذّر التفعيل. تحقق من إذن الإشعارات ثم أعد المحاولة."
+    },
+    fr: {
+      enable: "Activer les alertes mobiles",
+      enabled: "Alertes mobiles actives",
+      working: "Activation...",
+      disable: "Désactiver les alertes",
+      denied: "Autorisez les notifications dans Chrome",
+      unsupported: "Notifications non prises en charge",
+      success: "Alertes mobiles activées. Notification de test envoyée.",
+      disabled: "Alertes mobiles désactivées.",
+      failed: "Activation impossible. Vérifiez les autorisations Chrome."
+    },
+    en: {
+      enable: "Enable phone alerts",
+      enabled: "Phone alerts enabled",
+      working: "Enabling...",
+      disable: "Disable phone alerts",
+      denied: "Allow notifications in Chrome settings",
+      unsupported: "Notifications are not supported here",
+      success: "Phone alerts enabled. A test notification was sent.",
+      disabled: "Phone alerts disabled.",
+      failed: "Could not enable alerts. Check Chrome notification permission."
+    }
+  };
+
+  let button = null;
+  let busy = false;
+  let enabled = false;
+  let statusMessage = "";
+  let lastToken = "";
+
+  const currentCopy = () => {
+    const lang = (document.documentElement.lang || "en").toLowerCase();
+    return labelsFor(lang);
+  };
+  const labelsFor = (lang) => lang.startsWith("ar") ? copy.ar : lang.startsWith("fr") ? copy.fr : copy.en;
+
+  const readToken = () => {
+    try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (_) { return ""; }
+  };
+
+  const authHeaders = () => {
+    const token = readToken();
+    return token ? { "Authorization": "Bearer " + token } : {};
+  };
+
+  async function api(path, options) {
+    const opts = options || {};
+    const headers = Object.assign({ "Accept": "application/json" }, authHeaders(), opts.headers || {});
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    const response = await fetch(path, Object.assign({}, opts, {
+      headers,
+      credentials: "same-origin",
+      cache: "no-store"
+    }));
+    let data = {};
+    try { data = await response.json(); } catch (_) {}
+    if (!response.ok || data.ok === false) throw new Error(data.error || data.detail || "Request failed.");
+    return data;
+  }
+
+  function showMessage(message) {
+    let node = document.getElementById("barber-push-message");
+    if (!node) {
+      node = document.createElement("div");
+      node.id = "barber-push-message";
+      node.style.cssText = "position:fixed;z-index:12001;inset-inline:16px;bottom:max(16px,env(safe-area-inset-bottom));margin:auto;max-width:420px;padding:13px 16px;border:1px solid rgba(212,175,122,.35);border-radius:14px;background:rgba(17,20,27,.96);color:#f4eee4;box-shadow:0 14px 40px rgba(0,0,0,.35);font:inherit;font-size:13px;line-height:1.6;text-align:center;opacity:0;transition:opacity .2s ease;";
+      document.body.appendChild(node);
+    }
+    node.textContent = message;
+    node.dir = document.documentElement.lang === "ar" ? "rtl" : "ltr";
+    node.style.opacity = "1";
+    window.clearTimeout(node._hideTimer);
+    node._hideTimer = window.setTimeout(() => { node.style.opacity = "0"; }, 5200);
+  }
+
+  function paintButton() {
+    if (!button) return;
+    const text = currentCopy();
+    button.disabled = busy;
+    button.classList.toggle("is-enabled", enabled);
+    button.setAttribute("aria-pressed", String(enabled));
+    const label = busy ? text.working : (statusMessage || (enabled ? text.enabled : text.enable));
+    button.innerHTML = '<span class="barber-push-icon" aria-hidden="true">' + (enabled ? "●" : "◉") + '</span><span>' + label + '</span>';
+    button.title = enabled ? text.disable : text.enable;
+  }
+
+  function ensureButton() {
+    const token = readToken();
+    const header = document.querySelector("#barber-modal .modal-header");
+    const barberPanel = document.querySelector("#barber-modal .modal-panel");
+    if (!token || !header || !barberPanel || barberPanel.classList.contains("login-mode")) {
+      if (button && !token) { button.remove(); button = null; }
+      return;
+    }
+
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.id = "barber-push-toggle";
+      button.addEventListener("click", togglePush);
+    }
+    if (!button.isConnected) {
+      const soundButton = document.getElementById("barber-notification-toggle");
+      const closeButton = document.getElementById("barber-modal-close");
+      const anchor = soundButton || closeButton || null;
+      if (anchor && anchor.parentElement === header) header.insertBefore(button, anchor);
+      else header.appendChild(button);
+    }
+    paintButton();
+  }
+
+  function decodeBase64Url(value) {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+    const binary = window.atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  async function refreshStatus() {
+    const token = readToken();
+    if (!token) {
+      enabled = false;
+      ensureButton();
+      return;
+    }
+    try {
+      const status = await api("/api/barber/push/status");
+      enabled = status.enabled === true;
+      statusMessage = "";
+      ensureButton();
+      paintButton();
+    } catch (_) {
+      ensureButton();
+    }
+  }
+
+  async function enablePush() {
+    if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+        !("PushManager" in window) || !("Notification" in window)) {
+      statusMessage = currentCopy().unsupported;
+      paintButton();
+      return;
+    }
+
+    // Ask for permission immediately within the tap gesture, before awaiting network work.
+    const permission = Notification.permission === "granted"
+      ? "granted"
+      : await Notification.requestPermission();
+
+    if (permission !== "granted") {
+      statusMessage = permission === "denied" ? currentCopy().denied : currentCopy().failed;
+      paintButton();
+      showMessage(statusMessage);
+      return;
+    }
+
+    const registration = await navigator.serviceWorker.register("/barber-sw.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+    const keyResponse = await api("/api/barber/push/public-key");
+    const existing = await registration.pushManager.getSubscription();
+    const subscription = existing || await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: decodeBase64Url(keyResponse.public_key)
+    });
+
+    const saved = await api("/api/barber/push/subscribe", {
+      method: "POST",
+      body: JSON.stringify(subscription.toJSON())
+    });
+    if (!saved.subscribed) throw new Error("Subscription could not be saved.");
+
+    enabled = true;
+    statusMessage = "";
+    paintButton();
+
+    // A real OS-level test notification confirms that the device subscription works.
+    await api("/api/barber/push/test", { method: "POST", body: "{}" });
+    showMessage(currentCopy().success);
+  }
+
+  async function disablePush() {
+    const registration = await navigator.serviceWorker.getRegistration("/");
+    const subscription = registration ? await registration.pushManager.getSubscription() : null;
+    await api("/api/barber/push/subscribe", {
+      method: "DELETE",
+      body: JSON.stringify({ endpoint: subscription ? subscription.endpoint : "" })
+    });
+    if (subscription) await subscription.unsubscribe();
+    enabled = false;
+    statusMessage = "";
+    paintButton();
+    showMessage(currentCopy().disabled);
+  }
+
+  async function togglePush() {
+    if (busy) return;
+    busy = true;
+    statusMessage = "";
+    paintButton();
+    try {
+      if (enabled) await disablePush();
+      else await enablePush();
+    } catch (error) {
+      statusMessage = currentCopy().failed;
+      paintButton();
+      showMessage(statusMessage);
+    } finally {
+      busy = false;
+      paintButton();
+    }
+  }
+
+  const observer = new MutationObserver(() => {
+    ensureButton();
+  });
+  if (document.body) observer.observe(document.body, { childList: true, subtree: true });
+
+  window.addEventListener("focus", refreshStatus);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshStatus();
+  });
+
+  window.setInterval(() => {
+    const token = readToken();
+    ensureButton();
+    if (token && token !== lastToken) {
+      lastToken = token;
+      refreshStatus();
+    }
+  }, 1700);
+
+  document.addEventListener("click", (event) => {
+    if (event.target && event.target.closest && event.target.closest("[data-locale]")) {
+      window.setTimeout(paintButton, 0);
+    }
+  }, true);
+
+  window.setTimeout(() => {
+    ensureButton();
+    refreshStatus();
+  }, 500);
+})();
+</script>
+
+"""
+
+
+_BARBER_PUSH_SERVICE_WORKER = r"""
+const BARBER_HOME = "/barber";
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; }
+  catch (_) { payload = { body: event.data ? event.data.text() : "A new appointment was booked." }; }
+  const title = payload.title || "New booking · Barber Hacen";
+  event.waitUntil(self.registration.showNotification(title, {
+    body: payload.body || "A new appointment has just been booked.",
+    icon: "/barber-icon.svg",
+    badge: "/barber-icon.svg",
+    tag: payload.tag || ("barber-booking-" + Date.now()),
+    renotify: true,
+    requireInteraction: true,
+    silent: false,
+    vibrate: Array.isArray(payload.vibrate) ? payload.vibrate : [250, 120, 250, 120, 550],
+    data: { url: payload.url || BARBER_HOME }
+  }));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || BARBER_HOME, self.location.origin).href;
+  event.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
+    for (const client of windows) {
+      if ("focus" in client) {
+        try {
+          if ("navigate" in client && client.url !== target) await client.navigate(target);
+          return client.focus();
+        } catch (_) {}
+      }
+    }
+    return clients.openWindow(target);
+  }));
+});
+
+"""
+
+
+
 _BARBER_SCROLL_STYLE = r"""
 <style id="barber-dashboard-scroll-fix">
 html, body {
@@ -871,20 +1586,28 @@ async def _barber_ui_adjustments(request, call_next):
     path = request.url.path.rstrip("/") or "/"
     is_barber_page = path == "/barber" or path.startswith("/barber/")
 
-    if is_barber_page:
-        if "</head>" in html:
-            html = html.replace("</head>", _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + "</head>", 1)
-        else:
-            html = _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + html
-        if "</body>" in html:
-            html = html.replace("</body>", _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + "</body>", 1)
-        else:
-            html += _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT
-    else:
-        if "</body>" in html:
-            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + "</body>", 1)
-        else:
-            html += _CUSTOMER_HEADER_SCRIPT
+if (is_barber_page) {
+        if ("</head>" in html) {
+            html = html.replace(
+                "</head>",
+                '<link rel="manifest" href="/barber-manifest.webmanifest">' + _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + _BARBER_PUSH_STYLE + "</head>",
+                1
+            );
+        } else {
+            html = '<link rel="manifest" href="/barber-manifest.webmanifest">' + _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + _BARBER_PUSH_STYLE + html;
+        }
+        if ("</body>" in html) {
+            html = html.replace("</body>", _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + _BARBER_PUSH_SCRIPT + "</body>", 1);
+        } else {
+            html += _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + _BARBER_PUSH_SCRIPT;
+        }
+    } else {
+        if ("</body>" in html) {
+            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + "</body>", 1);
+        } else {
+            html += _CUSTOMER_HEADER_SCRIPT;
+        }
+    }
 
     headers = {
         key: value
@@ -897,4 +1620,47 @@ async def _barber_ui_adjustments(request, call_next):
         headers=headers,
         background=getattr(response, "background", None),
         media_type="text/html",
+    )
+
+@app.middleware("http")
+async def _barber_send_booking_push_middleware(request: _BarberRequest, call_next):
+    response = await call_next(request)
+    if request.method != "POST" or request.url.path != "/api/bookings" or response.status_code != 201:
+        return response
+
+    body = getattr(response, "body", None)
+    if body is None:
+        chunks = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk if isinstance(chunk, bytes) else chunk.encode("utf-8"))
+        body = b"".join(chunks)
+
+    try:
+        result = _barber_json.loads(body.decode("utf-8"))
+        booking = result.get("booking") if result.get("ok") else None
+        if booking:
+            booking_date = str(booking.get("booking_date", ""))
+            booking_time = str(booking.get("booking_time", ""))
+            reference = str(booking.get("ref_code", booking.get("id", "")))
+            await _send_barber_push({
+                "title": "New booking · Barber Hacen",
+                "body": "A new appointment was booked for " + booking_date + " at " + booking_time + ".",
+                "url": "/barber",
+                "tag": "barber-booking-" + reference,
+                "vibrate": [300, 120, 300, 120, 650],
+            })
+    except Exception:
+        _barber_push_logger.exception("A new booking was saved, but its push notification could not be sent.")
+
+    headers = {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower() not in {"content-length", "content-encoding", "transfer-encoding"}
+    }
+    return _BarberUIResponse(
+        content=body,
+        status_code=response.status_code,
+        headers=headers,
+        background=getattr(response, "background", None),
+        media_type=response.media_type,
     )
