@@ -630,8 +630,8 @@ async def _dispatch_client_booking_reminders():
     tz = _client_push_zoneinfo("Africa/Algiers")
     now = _barber_datetime.now(tz=tz)
     grace_windows = {
-        "24h": _client_push_timedelta(hours=6),
-        "2h": _client_push_timedelta(minutes=60),
+        "24h": _client_push_timedelta(minutes=15),
+        "2h": _client_push_timedelta(minutes=15),
     }
     thresholds = {"24h": _client_push_timedelta(hours=24), "2h": _client_push_timedelta(hours=2)}
     day_start = now.date().isoformat()
@@ -791,7 +791,7 @@ def _verify_github_reminder_run(run_id, bearer_token):
         repository.get("full_name", "").lower() == "yakoubbatouche/barberdz"
         and workflow_path == ".github/workflows/barberdz-booking-reminders.yml"
         and run.get("head_branch") == "main"
-        and run.get("event") in ("schedule", "workflow_dispatch")
+        and run.get("event") in ("push", "schedule", "workflow_dispatch")
         and run.get("status") == "in_progress"
     )
 
