@@ -988,24 +988,33 @@ _BARBER_PUSH_SCRIPT = r"""
     }
   }
 
-  const observer = new MutationObserver(() => {
+  window.addEventListener("barber-auth-changed", () => {
+    const token = readToken();
+    lastToken = token;
     ensureButton();
+    if (token) refreshStatus();
   });
-  if (document.body) observer.observe(document.body, { childList: true, subtree: true });
 
   window.addEventListener("focus", refreshStatus);
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) refreshStatus();
   });
 
+  // Header controls are static; check auth infrequently instead of observing the full dashboard DOM.
   window.setInterval(() => {
     const token = readToken();
-    ensureButton();
-    if (token && token !== lastToken) {
+    if (token !== lastToken) {
       lastToken = token;
-      refreshStatus();
+      ensureButton();
+      if (token) refreshStatus();
+      else {
+        enabled = false;
+        ensureButton();
+      }
+    } else if (button && !button.isConnected) {
+      ensureButton();
     }
-  }, 1700);
+  }, 12000);
 
   document.addEventListener("click", (event) => {
     if (event.target && event.target.closest && event.target.closest("[data-locale]")) {
