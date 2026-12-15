@@ -185,6 +185,325 @@ init();"""
             _api_js = _api_js.replace(_fetch_options, _fetch_options_fresh, 1)
         _api_js_path.write_text(_api_js, encoding="utf-8")
 
+    # Low-end device optimization for the interactive 3D studio.
+    _studio3d_path = _runtime_root / "static" / "js" / "studio3d.js"
+    if _studio3d_path.is_file():
+        _studio = _studio3d_path.read_text(encoding="utf-8")
+
+        _quality_old = """    this.lastChairTapAt = 0;
+
+    this.heroCameraPos = new THREE.Vector3(0.45, 1.95, 4.35);"""
+        _quality_new = """    this.lastChairTapAt = 0;
+
+    // Detect constrained phones without relying on a browser-specific model list.
+    const _deviceMemory = Number(navigator.deviceMemory || 0);
+    const _cpuCores = Number(navigator.hardwareConcurrency || 0);
+    this.isMobile = (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) || window.innerWidth < 760;
+    this.quality = ((_deviceMemory > 0 && _deviceMemory <= 3) || (_cpuCores > 0 && _cpuCores <= 4)) ? 'low' : (this.isMobile ? 'medium' : 'high');
+    this.textureSizeHigh = this.quality === 'low' ? 384 : (this.quality === 'medium' ? 512 : 1024);
+    this.textureSizeLow = this.quality === 'low' ? 192 : (this.quality === 'medium' ? 256 : 512);
+    this.maxPixelRatio = this.quality === 'low' ? 0.9 : (this.quality === 'medium' ? 1.0 : 1.5);
+    this.frameInterval = this.quality === 'low' ? (1000 / 24) : (this.quality === 'medium' ? (1000 / 30) : (1000 / 45));
+    this.animationFrameId = 0;
+    this.lastFrameAt = 0;
+    this.pageVisible = !document.hidden;
+    this._onVisibilityChange = () => {
+      this.pageVisible = !document.hidden;
+      if (!this.pageVisible) {
+        if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
+        this.animationFrameId = 0;
+      } else if (!this.sheetOpen && !this.disposed) {
+        this.lastFrameAt = 0;
+        this.animate();
+      }
+    };
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
+    if (this.quality === 'low') document.documentElement.classList.add('performance-lite');
+    if (this.isMobile) document.documentElement.classList.add('performance-mobile');
+
+    this.heroCameraPos = new THREE.Vector3(0.45, 1.95, 4.35);"""
+        if _quality_old in _studio:
+            _studio = _studio.replace(_quality_old, _quality_new, 1)
+        elif _quality_new not in _studio:
+            raise RuntimeError("Could not safely add device-aware 3D quality settings.")
+
+        _renderer_old = """      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });"""
+        _renderer_new = """      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: this.quality === 'high',
+        alpha: true,
+        powerPreference: this.quality === 'low' ? 'low-power' : 'default',
+        stencil: false,
+      });"""
+        if _renderer_old in _studio:
+            _studio = _studio.replace(_renderer_old, _renderer_new, 1)
+        elif _renderer_new not in _studio:
+            raise RuntimeError("Could not safely tune the WebGL renderer.")
+
+        _pixel_old = """    this.renderer.setSize(width, height);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;"""
+        _pixel_new = """    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.maxPixelRatio));
+    this.renderer.setSize(width, height);
+    this.renderer.shadowMap.enabled = this.quality === 'high';
+    if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;"""
+        if _pixel_old in _studio:
+            _studio = _studio.replace(_pixel_old, _pixel_new, 1)
+        elif _pixel_new not in _studio:
+            raise RuntimeError("Could not safely reduce mobile pixel fill-rate and shadows.")
+
+        _texture_start = _studio.find("  buildMaterialTextures() {")
+        _texture_end = _studio.find("\n  buildLights()", _texture_start)
+        if _texture_start < 0 or _texture_end < 0:
+            raise RuntimeError("Could not locate the 3D texture builder.")
+        _texture_method = _studio[_texture_start:_texture_end]
+        if "this.textureSizeHigh" not in _texture_method:
+            _texture_method = _texture_method.replace(
+                "    const anisotropy = this.renderer.capabilities.getMaxAnisotropy\n      ? Math.min(8, this.renderer.capabilities.getMaxAnisotropy())",
+                "    const _anisotropyLimit = this.quality === 'low' ? 1 : (this.quality === 'medium' ? 2 : 6);\n    const anisotropy = this.renderer.capabilities.getMaxAnisotropy\n      ? Math.min(_anisotropyLimit, this.renderer.capabilities.getMaxAnisotropy())",
+                1,
+            )
+            _texture_method = _texture_method.replace("1024", "this.textureSizeHigh")
+            _texture_method = _texture_method.replace("512", "this.textureSizeLow")
+            if "createLeatherHeightCanvas(this.textureSizeHigh)" not in _texture_method:
+                raise RuntimeError("Could not safely scale procedural texture generation.")
+            _studio = _studio[:_texture_start] + _texture_method + _studio[_texture_end:]
+
+        _dust_old = """  buildFloatingDust() {
+    const count = 90;"""
+        _dust_new = """  buildFloatingDust() {
+    const count = this.quality === 'low' ? 0 : (this.quality === 'medium' ? 24 : 90);
+    if (count === 0) return;"""
+        if _dust_old in _studio:
+            _studio = _studio.replace(_dust_old, _dust_new, 1)
+        elif _dust_new not in _studio:
+            raise RuntimeError("Could not safely reduce the animated dust particle workload.")
+
+        _animate_old = """  animate() {
+    if (this.disposed) return;
+    requestAnimationFrame(() => this.animate());
+
+    const dt = Math.min(this.clock.getDelta(), 0.05);"""
+        _animate_new = """  animate() {
+    if (this.disposed || !this.renderer || !this.pageVisible || this.sheetOpen) return;
+    this.animationFrameId = requestAnimationFrame(() => this.animate());
+    const _frameNow = performance.now();
+    if (this.lastFrameAt && _frameNow - this.lastFrameAt < this.frameInterval) return;
+    this.lastFrameAt = _frameNow;
+
+    const dt = Math.min(this.clock.getDelta(), 0.05);"""
+        if _animate_old in _studio:
+            _studio = _studio.replace(_animate_old, _animate_new, 1)
+        elif _animate_new not in _studio:
+            raise RuntimeError("Could not safely throttle the continuous 3D render loop.")
+
+        _sheet_old = """  setSheetOpen(isOpen) {
+    this.sheetOpen = isOpen;
+    this.updateResponsiveFraming();
+  }"""
+        _sheet_new = """  setSheetOpen(isOpen) {
+    this.sheetOpen = Boolean(isOpen);
+    this.updateResponsiveFraming();
+    if (this.sheetOpen) {
+      if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
+      this.animationFrameId = 0;
+    } else if (this.pageVisible && !this.disposed) {
+      this.lastFrameAt = 0;
+      this.animate();
+    }
+  }"""
+        if _sheet_old in _studio:
+            _studio = _studio.replace(_sheet_old, _sheet_new, 1)
+        elif _sheet_new not in _studio:
+            raise RuntimeError("Could not safely pause the 3D renderer behind the booking sheet.")
+
+        _dispose_old = """  dispose() {
+    this.disposed = true;
+    window.removeEventListener('resize', this._onResize);"""
+        _dispose_new = """  dispose() {
+    this.disposed = true;
+    if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
+    this.animationFrameId = 0;
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    window.removeEventListener('resize', this._onResize);"""
+        if _dispose_old in _studio:
+            _studio = _studio.replace(_dispose_old, _dispose_new, 1)
+        elif _dispose_new not in _studio:
+            raise RuntimeError("Could not safely clean up the 3D animation lifecycle.")
+
+        _studio3d_path.write_text(_studio, encoding="utf-8")
+
+    # Let the booking controls become interactive before downloading/building Three.js.
+    if _app_js_path.is_file():
+        _js = _app_js_path.read_text(encoding="utf-8")
+        _init_mobile_old = """async function init() {
+  initI18n();"""
+        _init_mobile_new = """async function init() {
+  const _perfMemory = Number(navigator.deviceMemory || 0);
+  const _perfCores = Number(navigator.hardwareConcurrency || 0);
+  const _perfMobile = (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) || window.innerWidth < 760;
+  if ((_perfMemory > 0 && _perfMemory <= 3) || (_perfCores > 0 && _perfCores <= 4)) {
+    document.documentElement.classList.add('performance-lite');
+  }
+  if (_perfMobile) document.documentElement.classList.add('performance-mobile');
+  initI18n();"""
+        if _init_mobile_old in _js:
+            _js = _js.replace(_init_mobile_old, _init_mobile_new, 1)
+        elif _init_mobile_new not in _js:
+            raise RuntimeError("Could not safely add the frontend device-tier marker.")
+
+        _old_3d_init = """  try {
+    const { Studio3D } = await import('./studio3d.js');
+    studio3d = new Studio3D(els.canvas, {
+      onChairClick: () => (typeof window.showQazaWarning === 'function' ? window.showQazaWarning(() => openBookingSheet()) : openBookingSheet()),
+      onChairHover: (hovered) => {
+        els.chairCtaBtn.classList.toggle('is-chair-hovered', hovered);
+      },
+    });
+  } catch (error) {
+    console.error('Lumiere 3D scene failed to load; keeping the booking interface available.', error);
+    if (els.canvas) els.canvas.style.display = 'none';
+    document.querySelector('.studio-stage')?.classList.add('studio-stage-fallback');
+  }
+
+  bindGlobalEvents();"""
+        _new_3d_init = """  const _openChairBooking = () => (typeof window.showQazaWarning === 'function' ? window.showQazaWarning(() => openBookingSheet()) : openBookingSheet());
+
+  // The canvas remains tappable while the optional 3D module is being fetched.
+  if (els.canvas) {
+    els.canvas.addEventListener('click', () => {
+      if (!studio3d) _openChairBooking();
+    }, { passive: true });
+  }
+  if (els.chairCtaBtn) {
+    els.chairCtaBtn.removeAttribute('aria-hidden');
+    els.chairCtaBtn.setAttribute('role', 'button');
+    els.chairCtaBtn.tabIndex = 0;
+    els.chairCtaBtn.style.setProperty('pointer-events', 'auto', 'important');
+    els.chairCtaBtn.style.cursor = 'pointer';
+    els.chairCtaBtn.addEventListener('click', _openChairBooking);
+    els.chairCtaBtn.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        _openChairBooking();
+      }
+    });
+  }
+
+  bindGlobalEvents();"""
+        if _old_3d_init in _js:
+            _js = _js.replace(_old_3d_init, _new_3d_init, 1)
+        elif _new_3d_init not in _js:
+            raise RuntimeError("Could not safely defer the 3D scene initialization.")
+
+        _after_data_old = """  await Promise.all([refreshSession(), loadServices()]);
+  renderTopBar();
+
+  if (window.location.pathname === '/barber' || window.location.hash === '#barber') {"""
+        _after_data_new = """  await Promise.all([refreshSession(), loadServices()]);
+  renderTopBar();
+
+  const _startStudio3D = async () => {
+    if (studio3d || !els.canvas || document.hidden) return;
+    try {
+      const { Studio3D } = await import('./studio3d.js');
+      if (studio3d || !els.canvas) return;
+      studio3d = new Studio3D(els.canvas, {
+        onChairClick: _openChairBooking,
+        onChairHover: (hovered) => {
+          els.chairCtaBtn.classList.toggle('is-chair-hovered', hovered);
+        },
+      });
+      if (state.sheetOpen) studio3d.setSheetOpen(true);
+    } catch (error) {
+      console.error('Lumiere 3D scene failed to load; keeping the booking interface available.', error);
+      if (els.canvas) els.canvas.style.display = 'none';
+      document.querySelector('.studio-stage')?.classList.add('studio-stage-fallback');
+    }
+  };
+  const _scheduleStudio3D = () => {
+    if (studio3d || document.hidden) return;
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(() => _startStudio3D(), { timeout: 1800 });
+    } else {
+      window.setTimeout(_startStudio3D, 350);
+    }
+  };
+  window.setTimeout(_scheduleStudio3D, 180);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !studio3d) _scheduleStudio3D();
+  }, { passive: true });
+
+  if (window.location.pathname === '/barber' || window.location.hash === '#barber') {"""
+        if _after_data_old in _js:
+            _js = _js.replace(_after_data_old, _after_data_new, 1)
+        elif _after_data_new not in _js:
+            raise RuntimeError("Could not safely schedule the deferred 3D import.")
+
+        _app_js_path.write_text(_js, encoding="utf-8")
+
+    # Reduce costly full-screen frosted-glass compositing on constrained phones.
+    _css_path = _runtime_root / "static" / "css" / "styles.css"
+    if _css_path.is_file():
+        _css = _css_path.read_text(encoding="utf-8")
+        _mobile_perf_css = r"""
+/* Adaptive rendering: keep the premium layout but avoid expensive blur layers on weak GPUs. */
+html.performance-mobile .sheet-backdrop,
+html.performance-mobile .modal-overlay {
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+html.performance-lite .brand-mark,
+html.performance-lite .glass-pill-btn,
+html.performance-lite .chair-cta-pill,
+html.performance-lite .chair-cursor-hint,
+html.performance-lite .sheet-backdrop,
+html.performance-lite .booking-sheet,
+html.performance-lite .modal-overlay,
+html.performance-lite .toast,
+html.performance-lite .language-switch,
+html.performance-lite .booking-loading-overlay,
+html.performance-lite .reservations-paused-overlay {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.performance-lite .booking-sheet {
+  background: rgba(14, 17, 24, .985);
+  will-change: auto !important;
+}
+html.performance-lite .modal-overlay {
+  background: rgba(7, 9, 13, .94);
+}
+html.performance-lite .pulse-dot,
+html.performance-lite .hero-subhint,
+html.performance-lite .cal-day-skeleton {
+  animation: none !important;
+}
+html.performance-lite .brand-mark,
+html.performance-lite .glass-pill-btn,
+html.performance-lite .chair-cta-pill,
+html.performance-lite .language-switch,
+html.performance-lite .toast,
+html.performance-lite .btn-primary {
+  box-shadow: none !important;
+}
+html.performance-lite .service-admin-row,
+html.performance-lite .client-booking-tab,
+html.performance-lite .text-input,
+html.performance-lite .text-area {
+  transition: none !important;
+}
+"""
+        if "Adaptive rendering: keep the premium layout" not in _css:
+            _css += "\n" + _mobile_perf_css
+            _css_path.write_text(_css, encoding="utf-8")
+
     _logger.info("Applied uncached barber bookings, newest-first order visibility, and live dashboard refresh.")
 
 
