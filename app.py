@@ -444,6 +444,7 @@ def _ensure_client_push_schema():
                     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     endpoint TEXT NOT NULL UNIQUE,
                     subscription_json TEXT NOT NULL,
+                    locale TEXT NOT NULL DEFAULT 'ar',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 )
@@ -495,6 +496,20 @@ def _ensure_client_push_schema():
                     sent_at TEXT
                 )
             """)
+        if _barber_push_db.is_postgres():
+            conn.execute("""
+                ALTER TABLE client_push_subscriptions
+                ADD COLUMN IF NOT EXISTS locale TEXT NOT NULL DEFAULT 'ar'
+            """)
+        else:
+            columns = conn.execute(
+                "PRAGMA table_info(client_push_subscriptions)"
+            ).fetchall()
+            if not any(str(row["name"]) == "locale" for row in columns):
+                conn.execute("""
+                    ALTER TABLE client_push_subscriptions
+                    ADD COLUMN locale TEXT NOT NULL DEFAULT 'ar'
+                """)
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_client_push_user
             ON client_push_subscriptions (user_id)
@@ -503,6 +518,70 @@ def _ensure_client_push_schema():
             CREATE INDEX IF NOT EXISTS idx_client_push_confirmation_due
             ON client_push_confirmation_events (status, due_at)
         """)
+
+
+def _client_push_locale(value):
+    locale = str(value or "ar").strip().lower().split("-", 1)[0]
+    return locale if locale in ("ar", "fr", "en") else "ar"
+
+
+def _client_push_appointment_label(booking_date, booking_time, locale):
+    date_label = str(booking_date or "").strip()
+    time_label = str(booking_time or "").strip()
+    if locale == "ar":
+        return date_label + " على الساعة " + time_label
+    if locale == "fr":
+        return "le " + date_label + " à " + time_label
+    return "on " + date_label + " at " + time_label
+
+
+def _client_push_copy(kind, appointment_label, locale):
+    if locale == "ar":
+        if kind == "thank_you":
+            return {
+                "title": "شكراً لحجز موعدك لدى BarberDZ!",
+                "body": "تم تأكيد موعدك " + appointment_label + ". نتطلع إلى رؤيتك."
+            }
+        if kind == "24h":
+            return {
+                "title": "موعدك لدى BarberDZ غداً",
+                "body": "تذكير: موعدك غداً " + appointment_label + "."
+            }
+        return {
+            "title": "موعدك لدى BarberDZ بعد ساعتين",
+            "body": "ننتظرك بعد ساعتين " + appointment_label + "."
+        }
+
+    if locale == "fr":
+        if kind == "thank_you":
+            return {
+                "title": "Merci pour votre réservation !",
+                "body": "Votre rendez-vous est confirmé " + appointment_label + ". Au plaisir de vous accueillir."
+            }
+        if kind == "24h":
+            return {
+                "title": "Votre rendez-vous BarberDZ est demain",
+                "body": "Rappel : votre rendez-vous est prévu " + appointment_label + "."
+            }
+        return {
+            "title": "Votre rendez-vous BarberDZ est dans 2 heures",
+            "body": "Votre barbier vous attend " + appointment_label + "."
+        }
+
+    if kind == "thank_you":
+        return {
+            "title": "Thank you for your booking!",
+            "body": "Your appointment is confirmed " + appointment_label + ". We look forward to seeing you."
+        }
+    if kind == "24h":
+        return {
+            "title": "Your BarberDZ appointment is tomorrow",
+            "body": "A reminder for your appointment " + appointment_label + "."
+        }
+    return {
+        "title": "Your BarberDZ appointment is in 2 hours",
+        "body": "Your barber is expecting you " + appointment_label + "."
+    }
 
 
 def _schedule_client_booking_thank_you(booking):
@@ -565,6 +644,7 @@ async def _client_push_subscribe(request: _BarberRequest):
     except Exception:
         data = {}
     endpoint = str(data.get("endpoint", "")).strip()
+    locale = _client_push_locale(data.get("locale", "ar"))
     keys = data.get("keys") if isinstance(data.get("keys"), dict) else {}
     p256dh = str(keys.get("p256dh", "")).strip()
     auth = str(keys.get("auth", "")).strip()
@@ -590,13 +670,14 @@ async def _client_push_subscribe(request: _BarberRequest):
     with _barber_push_db.get_connection() as conn:
         conn.execute("""
             INSERT INTO client_push_subscriptions
-                (user_id, endpoint, subscription_json, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?)
+                (user_id, endpoint, subscription_json, locale, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT (endpoint) DO UPDATE SET
                 user_id = EXCLUDED.user_id,
                 subscription_json = EXCLUDED.subscription_json,
+                locale = EXCLUDED.locale,
                 updated_at = EXCLUDED.updated_at
-        """, (user["id"], endpoint, serialized, now, now))
+        """, (user["id"], endpoint, serialized, locale, now, now))
     return {"ok": True, "subscribed": True}
 
 
@@ -734,18 +815,22 @@ async def _dispatch_client_booking_thank_you(now, private_key_path):
                 """, (booking_id,))
             continue
 
-        appointment_label = str(event.get("booking_date", "")) + " at " + str(event.get("booking_time", ""))
         delivered = 0
         for sub in subscriptions:
             try:
                 subscription = _barber_json.loads(sub["subscription_json"])
             except Exception:
                 continue
+            locale = _client_push_locale(sub.get("locale", "ar"))
+            appointment_label = _client_push_appointment_label(
+                event.get("booking_date"), event.get("booking_time"), locale
+            )
+            copy = _client_push_copy("thank_you", appointment_label, locale)
             ok, is_expired = await _client_push_send_subscription(
                 subscription,
                 {
-                    "title": "Thank you for your booking!",
-                    "body": "Your appointment is confirmed for " + appointment_label + ". We look forward to seeing you.",
+                    "title": copy["title"],
+                    "body": copy["body"],
                     "url": "/",
                     "tag": "barberdz-booking-thank-you-" + str(booking_id),
                     "booking_id": booking_id,
@@ -859,13 +944,8 @@ async def _dispatch_client_booking_reminders():
             if not subscriptions:
                 continue
 
-            appointment_label = appointment.strftime("%d/%m/%Y at %H:%M")
-            if reminder_type == "24h":
-                title = "Your BarberDZ appointment is tomorrow"
-                body = "A reminder for your appointment on " + appointment_label + "."
-            else:
-                title = "Your BarberDZ appointment is in 2 hours"
-                body = "Your barber is expecting you at " + appointment_label + "."
+            appointment_date_label = appointment.strftime("%d/%m/%Y")
+            appointment_time_label = appointment.strftime("%H:%M")
 
             delivered = 0
             for sub in subscriptions:
@@ -873,11 +953,16 @@ async def _dispatch_client_booking_reminders():
                     subscription = _barber_json.loads(sub["subscription_json"])
                 except Exception:
                     continue
+                locale = _client_push_locale(sub.get("locale", "ar"))
+                appointment_label = _client_push_appointment_label(
+                    appointment_date_label, appointment_time_label, locale
+                )
+                copy = _client_push_copy(reminder_type, appointment_label, locale)
                 ok, is_expired = await _client_push_send_subscription(
                     subscription,
                     {
-                        "title": title,
-                        "body": body,
+                        "title": copy["title"],
+                        "body": copy["body"],
                         "url": "/",
                         "tag": "barberdz-booking-" + str(booking["id"]) + "-" + reminder_type,
                         "booking_id": booking["id"],
@@ -1103,6 +1188,8 @@ _CLIENT_PWA_SCRIPT = r"""
   let reminderCheckTimer = null;
   let reminderPromptShownThisLaunch = false;
   let reminderStatusCheckInFlight = false;
+  let syncedReminderLocale = "";
+  let reminderLocaleSyncInFlight = false;
 
   const isMobile = () => window.matchMedia("(max-width: 820px)").matches ||
     /android|iphone|ipad|ipod/i.test(navigator.userAgent) || isIOS();
@@ -1120,10 +1207,18 @@ _CLIENT_PWA_SCRIPT = r"""
   const isSnoozed = (key) => {
     try { return Number(localStorage.getItem(key) || 0) > Date.now(); } catch (_) { return false; }
   };
-  const language = () => (document.documentElement.lang || "en").toLowerCase().slice(0, 2);
+  const language = () => {
+    try {
+      const saved = (localStorage.getItem("lumiere_locale") || "ar").toLowerCase().split("-", 1)[0];
+      return ["ar", "fr", "en"].includes(saved) ? saved : "ar";
+    } catch (_) {
+      return "ar";
+    }
+  };
   const words = {
     en: {
       kicker: "YOUR BARBER, ONE TAP AWAY",
+      reminderKicker: "BARBERDZ REMINDERS",
       installTitle: "Add the barber app to your phone.",
       installCopy: "Add the barber app to your phone for faster bookings, easy access and appointment reminders.",
       benefits: ["Quick access from your home screen", "A clean, full-screen app experience", "Appointment reminders when you enable them"],
@@ -1141,6 +1236,7 @@ _CLIENT_PWA_SCRIPT = r"""
     },
     fr: {
       kicker: "VOTRE BARBIER, À UN CLIC",
+      reminderKicker: "RAPPELS BARBERDZ",
       installTitle: "Ajoutez l’application du barbier à votre téléphone.",
       installCopy: "Ajoutez l’application du barbier à votre téléphone pour réserver plus vite et retrouver facilement vos rendez-vous.",
       benefits: ["Accès rapide depuis l’écran d’accueil", "Une expérience plein écran", "Rappels de rendez-vous après activation"],
@@ -1158,6 +1254,7 @@ _CLIENT_PWA_SCRIPT = r"""
     },
     ar: {
       kicker: "حلاقك على بُعد لمسة واحدة",
+      reminderKicker: "تذكيرات BARBERDZ",
       installTitle: "اضف تطبيق الحلاق الى هاتفك",
       installCopy: "أضف تطبيق الحلاق حسان إلى الشاشة الرئيسية لتسهيل الحجز والوصول إلى مواعيدك.",
       benefits: ["وصول سريع من الشاشة الرئيسية", "تجربة استخدام بملء الشاشة", "تذكيرات بالمواعيد بعد تفعيلها"],
@@ -1174,7 +1271,7 @@ _CLIENT_PWA_SCRIPT = r"""
       failed: "تعذر تفعيل التذكيرات الآن. حاول مرة أخرى."
     }
   };
-  const t = () => words[language()] || words.en;
+  const t = () => words[language()] || words.ar;
 
   function closeModal() {
     if (!activeBackdrop) return;
@@ -1190,6 +1287,8 @@ _CLIENT_PWA_SCRIPT = r"""
     backdrop.className = "bdz-pwa-backdrop";
     backdrop.innerHTML = '<section class="bdz-pwa-card" role="dialog" aria-modal="true"></section>';
     const card = backdrop.querySelector(".bdz-pwa-card");
+    card.lang = language();
+    card.dir = language() === "ar" ? "rtl" : "ltr";
     card.innerHTML = content;
     backdrop.addEventListener("click", (event) => {
       if (event.target === backdrop) closeModal();
@@ -1288,9 +1387,32 @@ _CLIENT_PWA_SCRIPT = r"""
     await api("/api/push/subscribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(subscription.toJSON())
+      body: JSON.stringify(Object.assign({}, subscription.toJSON(), { locale: language() }))
     });
+    syncedReminderLocale = language();
     return true;
+  }
+
+  async function syncReminderLocale() {
+    const locale = language();
+    if (syncedReminderLocale === locale || reminderLocaleSyncInFlight || !token() ||
+        !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    reminderLocaleSyncInFlight = true;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const subscription = await reg.pushManager.getSubscription();
+      if (!subscription) return;
+      await api("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({}, subscription.toJSON(), { locale }))
+      });
+      syncedReminderLocale = locale;
+    } catch (_) {
+      // A future app visit or locale change will retry the sync.
+    } finally {
+      reminderLocaleSyncInFlight = false;
+    }
   }
 
   function showReminderOptIn() {
@@ -1309,7 +1431,7 @@ _CLIENT_PWA_SCRIPT = r"""
       ? '<button class="bdz-pwa-primary" data-ios-install-guide type="button">' + copy.iosInstallAction + '</button>'
       : (blocked ? '' : '<button class="bdz-pwa-primary" data-enable type="button">' + copy.enable + '</button>');
     const card = modal(
-      '<div class="bdz-pwa-mark">🔔</div><div class="bdz-pwa-kicker">BARBERDZ REMINDERS</div>' +
+      '<div class="bdz-pwa-mark">🔔</div><div class="bdz-pwa-kicker">' + copy.reminderKicker + '</div>' +
       '<h2>' + copy.enableTitle + '</h2><p class="bdz-pwa-copy">' + description + '</p>' +
       action +
       '<button class="bdz-pwa-secondary" data-later type="button">' + copy.notNow + '</button>'
@@ -1349,6 +1471,8 @@ _CLIENT_PWA_SCRIPT = r"""
   function showToast(message) {
     const node = document.createElement("div");
     node.textContent = message;
+    node.lang = language();
+    node.dir = language() === "ar" ? "rtl" : "ltr";
     node.style.cssText = "position:fixed;z-index:14010;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:420px;margin:auto;padding:13px 16px;border-radius:13px;background:#20262a;color:#f6f1e7;border:1px solid rgba(215,181,122,.35);box-shadow:0 12px 40px rgba(0,0,0,.32);font-size:13px;line-height:1.5;text-align:center";
     document.body.appendChild(node);
     window.setTimeout(() => node.remove(), 3600);
@@ -1380,7 +1504,10 @@ _CLIENT_PWA_SCRIPT = r"""
     reminderStatusCheckInFlight = true;
     try {
       const status = await api("/api/push/status");
-      if (status.enabled) return;
+      if (status.enabled) {
+        await syncReminderLocale();
+        return;
+      }
       reminderPromptShownThisLaunch = true;
       showReminderOptIn();
     } catch (_) {
@@ -1410,8 +1537,16 @@ _CLIENT_PWA_SCRIPT = r"""
   window.addEventListener("barber-auth-changed", () => {
     checkReminderSetup();
   });
+  window.addEventListener("lumiere:localechange", () => {
+    syncedReminderLocale = "";
+    syncReminderLocale();
+  });
   window.addEventListener("storage", (event) => {
     if (event.key === TOKEN_KEY) checkReminderSetup();
+    if (event.key === "lumiere_locale") {
+      syncedReminderLocale = "";
+      syncReminderLocale();
+    }
   });
 
   if ("serviceWorker" in navigator) {
