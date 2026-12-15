@@ -1116,12 +1116,10 @@ async def _client_manifest():
             "scope": "/",
             "display": "standalone",
             "orientation": "portrait",
-            "background_color": "#101317",
-            "theme_color": "#101317",
+            "background_color": "#D99A18",
+            "theme_color": "#D99A18",
             "icons": [
-                {"src": "/client-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
-                {"src": "/client-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"},
-                {"src": "/client-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+                {"src": "/client-icon.svg?v=gold-scissors-1", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"},
             ],
         },
         headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
@@ -1145,10 +1143,107 @@ async def _client_pwa_icon_512():
 @app.get("/client-icon.svg")
 async def _client_pwa_icon():
     svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-      <rect width="512" height="512" rx="112" fill="#101317"/>
-      <rect x="22" y="22" width="468" height="468" rx="96" fill="none" stroke="#d7b57a" stroke-width="12"/>
-      <path d="M128 364V148h52l76 112 76-112h52v216h-52V229l-76 111-76-111v135z" fill="#f4dfbd"/>
-      <circle cx="256" cy="412" r="12" fill="#d7b57a"/>
+      <defs>
+        <linearGradient id="gold-bg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#FFF0A0"/>
+          <stop offset=".24" stop-color="#F8C744"/>
+          <stop offset=".58" stop-color="#D98D08"/>
+          <stop offset="1" stop-color="#8A4B05"/>
+        </linearGradient>
+        <radialGradient id="gold-light" cx=".35" cy=".2" r=".9">
+          <stop offset="0" stop-color="#FFF8C6" stop-opacity=".7"/>
+          <stop offset=".55" stop-color="#F9C84A" stop-opacity=".08"/>
+          <stop offset="1" stop-color="#6F3900" stop-opacity=".42"/>
+        </radialGradient>
+        <linearGradient id="metal" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#FFF7C9"/>
+          <stop offset=".2" stop-color="#F9D66C"/>
+          <stop offset=".43" stop-color="#A86105"/>
+          <stop offset=".62" stop-color="#FFE99A"/>
+          <stop offset=".83" stop-color="#C17A08"/>
+          <stop offset="1" stop-color="#6B3904"/>
+        </linearGradient>
+        <linearGradient id="blade" x1="0" y1="0" x2=".9" y2="1">
+          <stop offset="0" stop-color="#FFFDE2"/>
+          <stop offset=".24" stop-color="#F9D878"/>
+          <stop offset=".52" stop-color="#B9750A"/>
+          <stop offset=".78" stop-color="#FFF0AC"/>
+          <stop offset="1" stop-color="#7F4706"/>
+        </linearGradient>
+        <linearGradient id="steel" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stop-color="#153D70"/>
+          <stop offset=".24" stop-color="#F7F8F2"/>
+          <stop offset=".52" stop-color="#C9D6DA"/>
+          <stop offset=".78" stop-color="#FFFDF2"/>
+          <stop offset="1" stop-color="#1A4D86"/>
+        </linearGradient>
+        <clipPath id="pole-clip"><rect x="211" y="112" width="90" height="292" rx="43"/></clipPath>
+        <filter id="shadow" x="-30%" y="-30%" width="160%" height="170%">
+          <feGaussianBlur in="SourceAlpha" stdDeviation="9"/>
+          <feOffset dy="10"/>
+          <feComponentTransfer><feFuncA type="linear" slope=".38"/></feComponentTransfer>
+          <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+        <filter id="soft-glow" x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="8" result="blur"/>
+          <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+        </filter>
+      </defs>
+
+      <!-- Rich gold app-icon tile -->
+      <rect width="512" height="512" rx="112" fill="url(#gold-bg)"/>
+      <rect width="512" height="512" rx="112" fill="url(#gold-light)"/>
+      <rect x="13" y="13" width="486" height="486" rx="101" fill="none" stroke="#FFF0A2" stroke-opacity=".78" stroke-width="5"/>
+      <rect x="25" y="25" width="462" height="462" rx="91" fill="none" stroke="#8B5107" stroke-opacity=".45" stroke-width="3"/>
+      <circle cx="256" cy="256" r="184" fill="none" stroke="#FFE89A" stroke-opacity=".52" stroke-width="5"/>
+      <circle cx="256" cy="256" r="172" fill="none" stroke="#8D5309" stroke-opacity=".28" stroke-width="2"/>
+
+      <!-- Classic red, white and blue barber pole -->
+      <g filter="url(#shadow)">
+        <rect x="211" y="112" width="90" height="292" rx="43" fill="url(#steel)" stroke="#713F08" stroke-width="8"/>
+        <g clip-path="url(#pole-clip)">
+          <rect x="211" y="112" width="90" height="292" fill="url(#steel)"/>
+          <path d="M190 181 L313 105 L338 143 L215 219 Z M190 281 L313 205 L338 243 L215 319 Z M190 381 L313 305 L338 343 L215 419 Z" fill="#C6202B"/>
+          <path d="M194 223 L317 147 L332 169 L209 245 Z M194 323 L317 247 L332 269 L209 345 Z" fill="#F9FBF7"/>
+          <path d="M211 112h13v292h-13z" fill="#153D70" opacity=".72"/>
+          <path d="M291 112h10v292h-10z" fill="#092D5A" opacity=".55"/>
+          <path d="M222 112v292" stroke="#FFF" stroke-opacity=".52" stroke-width="5"/>
+        </g>
+        <path d="M202 122 Q202 91 235 91 H277 Q310 91 310 122 V141 H202Z" fill="url(#metal)" stroke="#774305" stroke-width="7"/>
+        <path d="M216 115 Q216 76 256 76 Q296 76 296 115" fill="url(#metal)" stroke="#FFEAA0" stroke-width="5"/>
+        <path d="M202 140h108v18H202z" fill="url(#metal)" stroke="#744105" stroke-width="6"/>
+        <path d="M202 378h108v19q0 20-22 20h-64q-22 0-22-20z" fill="url(#metal)" stroke="#744105" stroke-width="7"/>
+        <path d="M215 405q0 38 41 38t41-38" fill="url(#metal)" stroke="#FFE89A" stroke-width="5"/>
+      </g>
+
+      <!-- Crossed barber scissors: gold blades and elegant handles -->
+      <g filter="url(#shadow)" stroke-linejoin="round">
+        <path d="M247 266 C198 224 137 165 75 116 C102 179 163 244 231 288 C242 294 254 285 247 266Z"
+              fill="url(#blade)" stroke="#704006" stroke-width="5"/>
+        <path d="M265 266 C314 224 375 165 437 116 C410 179 349 244 281 288 C270 294 258 285 265 266Z"
+              fill="url(#blade)" stroke="#704006" stroke-width="5"/>
+        <path d="M91 135 C151 191 196 235 235 267" fill="none" stroke="#FFF9C8" stroke-width="5" stroke-linecap="round" opacity=".88"/>
+        <path d="M421 135 C361 191 316 235 277 267" fill="none" stroke="#FFF9C8" stroke-width="5" stroke-linecap="round" opacity=".88"/>
+
+        <path d="M247 276 C222 298 196 320 165 345" fill="none" stroke="url(#metal)" stroke-width="22" stroke-linecap="round"/>
+        <path d="M265 276 C290 298 316 320 347 345" fill="none" stroke="url(#metal)" stroke-width="22" stroke-linecap="round"/>
+
+        <ellipse cx="133" cy="376" rx="43" ry="51" fill="#9B5B09" stroke="#704006" stroke-width="7"/>
+        <ellipse cx="133" cy="376" rx="31" ry="39" fill="url(#gold-bg)" stroke="#FFF0A4" stroke-width="5"/>
+        <ellipse cx="379" cy="376" rx="43" ry="51" fill="#9B5B09" stroke="#704006" stroke-width="7"/>
+        <ellipse cx="379" cy="376" rx="31" ry="39" fill="url(#gold-bg)" stroke="#FFF0A4" stroke-width="5"/>
+        <path d="M111 345q-14 20-12 39" fill="none" stroke="#FFF9D1" stroke-width="4" stroke-linecap="round"/>
+        <path d="M401 345q14 20 12 39" fill="none" stroke="#FFF9D1" stroke-width="4" stroke-linecap="round"/>
+
+        <circle cx="256" cy="274" r="23" fill="#754306" opacity=".55"/>
+        <circle cx="256" cy="270" r="19" fill="url(#metal)" stroke="#6F3D05" stroke-width="5"/>
+        <circle cx="256" cy="270" r="7" fill="#8A5108"/>
+        <path d="M248 262l16 16 M264 262l-16 16" stroke="#FFF0A7" stroke-width="2.5" opacity=".8"/>
+      </g>
+
+      <path d="M73 255q9-96 88-139 M439 255q-9-96-88-139" fill="none" stroke="#FFF0A6" stroke-width="4" stroke-linecap="round" opacity=".65"/>
+      <circle cx="82" cy="214" r="5" fill="#FFF8D1" filter="url(#soft-glow)"/>
+      <circle cx="430" cy="214" r="5" fill="#FFF8D1" filter="url(#soft-glow)"/>
     </svg>"""
     return _BarberUIResponse(
         content=svg,
@@ -2986,7 +3081,7 @@ async def _barber_ui_adjustments(request, call_next):
         if "</head>" in html:
             html = html.replace(
                 "</head>",
-                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101317"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="الحلاق حسان"><link rel="apple-touch-icon" sizes="192x192" href="/client-icon-192.png"></head>',
+                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#D99A18"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="الحلاق حسان"><link rel="apple-touch-icon" href="/client-icon.svg?v=gold-scissors-1"></head>',
                 1,
             )
         if "</body>" in html:
