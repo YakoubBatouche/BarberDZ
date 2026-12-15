@@ -20,25 +20,34 @@ import json as _json
 
 @app.get("/__inspect_7d4f1a92c6e84b5aa8f012d3")
 async def _temporary_source_inspection():
-    terms = [
-        "create_booking", "createBooking", "barber_bookings", "barberBookings",
-        "get_current_user", "current_barber", "BARBER", "psycopg",
-        "DATABASE_URL", "APIRouter", "def create", "INSERT INTO"
-    ]
-    result = {"source_length": len(_source), "matches": {}}
-    for term in terms:
-        positions = []
-        offset = 0
-        while len(positions) < 12:
-            found = _source.lower().find(term.lower(), offset)
-            if found < 0:
-                break
-            positions.append({
-                "offset": found,
-                "snippet": _source[max(0, found - 450):min(len(_source), found + 1600)]
-            })
-            offset = found + len(term)
-        result["matches"][term] = positions
+    from pathlib import Path as _Path
+    root = _Path("/tmp/lumiere-barber-runtime")
+    files = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()] if root.exists() else []
+    result = {"runtime_files": files[:100]}
+    for relative in ("server.py", "application.py", "db.py"):
+        p = root / relative
+        if p.is_file():
+            source = p.read_text(encoding="utf-8")
+            result[relative + "_length"] = len(source)
+            terms = [
+                "handle_create_booking", "require_barber", "require_user",
+                "barber-bookings", "barber_bookings", "def extract_token",
+                "add_route", "router.add", "app.router"
+            ]
+            result[relative + "_matches"] = {}
+            for term in terms:
+                positions = []
+                offset = 0
+                while len(positions) < 10:
+                    found = source.lower().find(term.lower(), offset)
+                    if found < 0:
+                        break
+                    positions.append({
+                        "offset": found,
+                        "snippet": source[max(0, found - 250):min(len(source), found + 1200)]
+                    })
+                    offset = found + len(term)
+                result[relative + "_matches"][term] = positions
     return result
 
 
