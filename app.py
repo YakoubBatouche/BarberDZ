@@ -1096,13 +1096,13 @@ _CLIENT_PWA_SCRIPT = r"""
   window.__barberdzClientPwaReady = true;
 
   const DISMISSED = "barberdz_install_dismissed_until";
-  const REMINDERS_DISMISSED = "barberdz_reminders_dismissed_until";
   const INSTALLED = "barberdz_pwa_installed";
   const TOKEN_KEY = "lumiere_auth_token";
   let deferredInstallPrompt = null;
   let activeBackdrop = null;
   let reminderCheckTimer = null;
-  let reminderBlockedDismissed = false;
+  let reminderPromptShownThisLaunch = false;
+  let reminderStatusCheckInFlight = false;
 
   const isMobile = () => window.matchMedia("(max-width: 820px)").matches ||
     /android|iphone|ipad|ipod/i.test(navigator.userAgent) || isIOS();
@@ -1132,6 +1132,8 @@ _CLIENT_PWA_SCRIPT = r"""
       androidSteps: "1. Open your browser menu (⋮).\\n2. Tap “Install app” or “Add to Home screen”.\\n3. Confirm the installation.",
       enableTitle: "Never miss your barber appointment.",
       enableCopy: "Allow BarberDZ to send two useful reminders: one day before and two hours before your reservation.",
+      iosInstallCopy: "To enable notifications on iPhone, add BarberDZ to your Home Screen first, then open it from its new icon.",
+      iosInstallAction: "Show iPhone installation steps",
       enable: "Enable reservation reminders", notNow: "Not now", enabled: "Reservation reminders are enabled.",
       denied: "Notifications are blocked. In Chrome, open ⋮ → Settings → Site settings → Notifications → BarberDZ → Allow, then return and reload.",
       deniedIos: "Notifications are blocked. On your iPhone, open Settings → Notifications → الحلاق حسان and turn on Allow Notifications, then reopen the app.",
@@ -1147,6 +1149,8 @@ _CLIENT_PWA_SCRIPT = r"""
       androidSteps: "1. Ouvrez le menu du navigateur (⋮).\\n2. Choisissez « Installer l’application » ou « Ajouter à l’écran d’accueil ».\\n3. Confirmez l’installation.",
       enableTitle: "Ne manquez plus votre rendez-vous.",
       enableCopy: "Autorisez deux rappels utiles : la veille et deux heures avant votre réservation.",
+      iosInstallCopy: "Pour activer les notifications sur iPhone, ajoutez d’abord BarberDZ à votre écran d’accueil, puis ouvrez l’application depuis sa nouvelle icône.",
+      iosInstallAction: "Afficher les étapes d’installation iPhone",
       enable: "Activer les rappels", notNow: "Plus tard", enabled: "Les rappels sont activés.",
       denied: "Les notifications sont bloquées. Dans Chrome, ouvrez ⋮ → Paramètres → Paramètres des sites → Notifications → BarberDZ → Autoriser, puis revenez et actualisez.",
       deniedIos: "Les notifications sont bloquées. Sur votre iPhone, ouvrez Réglages → Notifications → الحلاق حسان et activez Autoriser les notifications, puis rouvrez l’application.",
@@ -1162,6 +1166,8 @@ _CLIENT_PWA_SCRIPT = r"""
       androidSteps: "1. افتح قائمة المتصفح (⋮).\\n2. اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».\\n3. أكّد التثبيت.",
       enableTitle: "لا تفوّت موعدك مع الحلاق.",
       enableCopy: "فعّل تذكيرين: قبل الموعد بيوم وقبل ساعتين.",
+      iosInstallCopy: "لتفعيل الإشعارات على iPhone، أضف BarberDZ أولاً إلى الشاشة الرئيسية، ثم افتحه من الأيقونة الجديدة.",
+      iosInstallAction: "عرض خطوات التثبيت على iPhone",
       enable: "تفعيل تذكيرات المواعيد", notNow: "ليس الآن", enabled: "تم تفعيل تذكيرات المواعيد.",
       denied: "الإشعارات محظورة. افتح Chrome ثم ⋮ ← الإعدادات ← إعدادات المواقع ← الإشعارات ← BarberDZ ← السماح، ثم ارجع وحدّث الصفحة.",
       deniedIos: "الإشعارات محظورة. على iPhone افتح الإعدادات ← الإشعارات ← الحلاق حسان، ثم فعّل السماح بالإشعارات وأعد فتح التطبيق.",
@@ -1288,24 +1294,41 @@ _CLIENT_PWA_SCRIPT = r"""
   }
 
   function showReminderOptIn() {
-    const blocked = "Notification" in window && Notification.permission === "denied";
-    if (!isMobile() || (isIOS() && !isStandalone()) || !token() ||
-        !("Notification" in window) || !("serviceWorker" in navigator) ||
-        !("PushManager" in window) || isSnoozed(REMINDERS_DISMISSED) ||
-        (blocked && reminderBlockedDismissed) || activeBackdrop) return;
+    const iosInstallRequired = isIOS() && !isStandalone();
+    const blocked = !iosInstallRequired && "Notification" in window &&
+      Notification.permission === "denied";
+    if (!isMobile() || !token() || activeBackdrop) return;
+    if (!iosInstallRequired && (!("Notification" in window) ||
+        !("serviceWorker" in navigator) || !("PushManager" in window))) return;
+
     const copy = t();
+    const description = iosInstallRequired
+      ? copy.iosInstallCopy
+      : (blocked ? (isIOS() ? copy.deniedIos : copy.denied) : copy.enableCopy);
+    const action = iosInstallRequired
+      ? '<button class="bdz-pwa-primary" data-ios-install-guide type="button">' + copy.iosInstallAction + '</button>'
+      : (blocked ? '' : '<button class="bdz-pwa-primary" data-enable type="button">' + copy.enable + '</button>');
     const card = modal(
       '<div class="bdz-pwa-mark">🔔</div><div class="bdz-pwa-kicker">BARBERDZ REMINDERS</div>' +
-      '<h2>' + copy.enableTitle + '</h2><p class="bdz-pwa-copy">' +
-      (blocked ? (isIOS() ? copy.deniedIos : copy.denied) : copy.enableCopy) + '</p>' +
-      (blocked ? '' : '<button class="bdz-pwa-primary" data-enable type="button">' + copy.enable + '</button>') +
+      '<h2>' + copy.enableTitle + '</h2><p class="bdz-pwa-copy">' + description + '</p>' +
+      action +
       '<button class="bdz-pwa-secondary" data-later type="button">' + copy.notNow + '</button>'
     );
-    card.querySelector("[data-later]").addEventListener("click", () => {
-      if (blocked) reminderBlockedDismissed = true;
-      else later(REMINDERS_DISMISSED, 14);
-      closeModal();
+
+    card.querySelector("[data-later]").addEventListener("click", closeModal);
+
+    const installGuideButton = card.querySelector("[data-ios-install-guide]");
+    if (installGuideButton) installGuideButton.addEventListener("click", () => {
+      const copySteps = copy.iosSteps.replace(/\\\\n/g, "<br>");
+      const copyNode = card.querySelector(".bdz-pwa-copy");
+      copyNode.textContent = copy.stepsTitle;
+      const steps = document.createElement("div");
+      steps.className = "bdz-pwa-steps";
+      steps.innerHTML = copySteps;
+      copyNode.after(steps);
+      installGuideButton.remove();
     });
+
     const enableButton = card.querySelector("[data-enable]");
     if (enableButton) enableButton.addEventListener("click", async (event) => {
       const button = event.currentTarget;
@@ -1332,18 +1355,39 @@ _CLIENT_PWA_SCRIPT = r"""
   }
 
   async function checkReminderSetup() {
-    if (!isMobile() || (isIOS() && !isStandalone()) || !token() ||
-        !("Notification" in window) || !("serviceWorker" in navigator) ||
-        !("PushManager" in window) || isSnoozed(REMINDERS_DISMISSED) || activeBackdrop) return;
-    if (Notification.permission === "denied") {
+    if (!isMobile() || !token() || activeBackdrop ||
+        reminderPromptShownThisLaunch || reminderStatusCheckInFlight) return;
+
+    // iOS web push is available only to a Home Screen web app. In Safari/other
+    // browser tabs, show the Home Screen installation steps instead of calling
+    // Notification.requestPermission(), which cannot grant iOS web push there.
+    const iosInstallRequired = isIOS() && !isStandalone();
+    if (iosInstallRequired) {
+      reminderPromptShownThisLaunch = true;
       showReminderOptIn();
       return;
     }
+
+    if (!("Notification" in window) || !("serviceWorker" in navigator) ||
+        !("PushManager" in window)) return;
+
+    if (Notification.permission !== "granted") {
+      reminderPromptShownThisLaunch = true;
+      showReminderOptIn();
+      return;
+    }
+
+    reminderStatusCheckInFlight = true;
     try {
       const status = await api("/api/push/status");
-      if (status.enabled && Notification.permission === "granted") return;
+      if (status.enabled) return;
+      reminderPromptShownThisLaunch = true;
       showReminderOptIn();
-    } catch (_) {}
+    } catch (_) {
+      // The next app entry or auth event will retry the account/subscription check.
+    } finally {
+      reminderStatusCheckInFlight = false;
+    }
   }
 
   window.addEventListener("beforeinstallprompt", (event) => {
@@ -1357,7 +1401,14 @@ _CLIENT_PWA_SCRIPT = r"""
   window.addEventListener("focus", checkReminderSetup);
   window.addEventListener("pageshow", checkReminderSetup);
   document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      reminderPromptShownThisLaunch = false;
+      return;
+    }
     if (document.visibilityState === "visible") checkReminderSetup();
+  });
+  window.addEventListener("barber-auth-changed", () => {
+    checkReminderSetup();
   });
   window.addEventListener("storage", (event) => {
     if (event.key === TOKEN_KEY) checkReminderSetup();
