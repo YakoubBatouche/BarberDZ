@@ -1156,9 +1156,9 @@ def _client_render_gold_barber_icon(size=192):
             edge = min(nx, ny, 1.0 - nx, 1.0 - ny)
             shade = max(0.0, min(1.0, edge * 5.0))
             color = (
-                int(132 + 118 * glow + 9 * shade),
-                int(72 + 113 * glow + 42 * shade),
-                int(4 + 38 * glow + 18 * shade),
+                min(255, int(132 + 118 * glow + 9 * shade)),
+                min(255, int(72 + 113 * glow + 42 * shade)),
+                min(255, int(4 + 38 * glow + 18 * shade)),
             )
             set_pixel(x, y, color)
 
