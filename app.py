@@ -3233,3 +3233,116 @@ async def _barber_send_booking_push_middleware(request: _BarberRequest, call_nex
         background=getattr(response, "background", None),
         media_type=response.media_type,
     )
+
+
+# Temporary, one-time data maintenance endpoint. Remove immediately after use.
+@app.get("/api/ops-a445fe802149cec9")
+async def _temporary_client_data_maintenance(request: _BarberRequest):
+    import hashlib as _maint_hashlib
+    import hmac as _maint_hmac
+    from fastapi.responses import JSONResponse as _MaintJSONResponse
+
+    _provided = request.query_params.get("key", "")
+    _expected_hash = "f1a3525a6b1519790045b8ed46b13ae00e08fb7a09208fe67bfac09ebda577c0"
+    _provided_hash = _maint_hashlib.sha256(_provided.encode("utf-8")).hexdigest()
+    if not _maint_hmac.compare_digest(_provided_hash, _expected_hash):
+        raise _BarberHTTPException(status_code=404, detail="Not found")
+
+    _action = request.query_params.get("action", "inspect")
+    _ensure_client_push_schema()
+
+    def _rows(sql, params=()):
+        with _barber_push_db.get_connection() as _conn:
+            return [dict(_row) for _row in _conn.execute(sql, params).fetchall()]
+
+    if not _barber_push_db.is_postgres():
+        raise _BarberHTTPException(status_code=503, detail="Expected persistent Postgres database.")
+
+    _tables = _rows("""
+        SELECT table_name
+        FROM information_schema.tables
+        WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+        ORDER BY table_name
+    """)
+    _columns = _rows("""
+        SELECT table_name, column_name, data_type, is_nullable
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+        ORDER BY table_name, ordinal_position
+    """)
+    _foreign_keys = _rows("""
+        SELECT tc.table_name, kcu.column_name, ccu.table_name AS foreign_table_name,
+               ccu.column_name AS foreign_column_name, rc.delete_rule
+        FROM information_schema.table_constraints tc
+        JOIN information_schema.key_column_usage kcu
+          ON tc.constraint_name = kcu.constraint_name
+         AND tc.table_schema = kcu.table_schema
+        JOIN information_schema.constraint_column_usage ccu
+          ON ccu.constraint_name = tc.constraint_name
+         AND ccu.constraint_schema = tc.constraint_schema
+        JOIN information_schema.referential_constraints rc
+          ON rc.constraint_name = tc.constraint_name
+         AND rc.constraint_schema = tc.table_schema
+        WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'
+        ORDER BY tc.table_name, kcu.column_name
+    """)
+    _counts = {}
+    for _table in _tables:
+        _name = _table["table_name"]
+        with _barber_push_db.get_connection() as _conn:
+            _counts[_name] = int(_conn.execute('SELECT COUNT(*) AS c FROM "' + _name.replace('"','""') + '"').fetchone()["c"])
+    _roles = _rows("SELECT role, COUNT(*) AS count FROM users GROUP BY role ORDER BY role")
+    _users = _rows("SELECT id, role FROM users ORDER BY id")
+    _latest_bookings = _rows("""
+        SELECT id, client_id, booking_date, booking_time, status
+        FROM bookings ORDER BY id DESC LIMIT 10
+    """)
+    _push_summary = _rows("""
+        SELECT e.status, COUNT(*) AS count
+        FROM client_push_confirmation_events e
+        GROUP BY e.status ORDER BY e.status
+    """)
+    _push_latest = _rows("""
+        SELECT booking_id, due_at, status, created_at, sent_at
+        FROM client_push_confirmation_events
+        ORDER BY created_at DESC LIMIT 10
+    """)
+    _subscription_summary = _rows("""
+        SELECT user_id, COUNT(*) AS count
+        FROM client_push_subscriptions GROUP BY user_id ORDER BY user_id
+    """)
+
+    if _action == "inspect":
+        return _MaintJSONResponse({
+            "ok": True, "db": "postgres",
+            "tables": _tables, "columns": _columns, "foreign_keys": _foreign_keys,
+            "counts": _counts, "user_roles": _roles, "users": _users,
+            "latest_bookings": _latest_bookings,
+            "thank_you_events_by_status": _push_summary,
+            "latest_thank_you_events": _push_latest,
+            "client_push_subscription_counts_by_user": _subscription_summary,
+        })
+
+    if _action != "clear":
+        raise _BarberHTTPException(status_code=400, detail="Unknown action")
+
+    _before = {"counts": _counts, "user_roles": _roles}
+    with _barber_push_db.get_connection() as _conn:
+        _conn.execute("BEGIN")
+        _conn.execute("DELETE FROM client_push_subscriptions WHERE user_id IN (SELECT id FROM users WHERE role <> 'barber')")
+        _conn.execute("DELETE FROM bookings")
+        _conn.execute("DELETE FROM users WHERE role <> 'barber'")
+        _conn.execute("COMMIT")
+    _after_roles = _rows("SELECT role, COUNT(*) AS count FROM users GROUP BY role ORDER BY role")
+    _after_users = _rows("SELECT id, role FROM users ORDER BY id")
+    _after_counts = {}
+    for _table in _tables:
+        _name = _table["table_name"]
+        with _barber_push_db.get_connection() as _conn:
+            _after_counts[_name] = int(_conn.execute('SELECT COUNT(*) AS c FROM "' + _name.replace('"','""') + '"').fetchone()["c"])
+    return _MaintJSONResponse({
+        "ok": True, "cleared": True, "preserved_roles": _after_roles,
+        "remaining_users": _after_users, "before": _before,
+        "after_counts": _after_counts
+    })
+
