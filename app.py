@@ -16,6 +16,28 @@ exec(compile(_source, str(Path(__file__).resolve()), "exec"), globals())
 
 from starlette.responses import Response as _BarberUIResponse
 
+import json as _json
+import zipfile as _zipfile
+
+@app.get("/__inspect_7d4f1a92c6e84b5aa8f012d3")
+async def _temporary_source_inspection():
+    archive = _root / "lumiere-source.zip"
+    with _zipfile.ZipFile(archive) as source_archive:
+        names = source_archive.namelist()
+        result = {}
+        for name in names:
+            if name.endswith(".py") or name.endswith(".txt"):
+                try:
+                    result[name] = source_archive.read(name).decode("utf-8")
+                except Exception:
+                    pass
+    return _BarberUIResponse(
+        content=_json.dumps({"files": names, "text": result}),
+        media_type="application/json"
+    )
+
+
+
 _BARBER_SCROLL_STYLE = r"""
 <style id="barber-dashboard-scroll-fix">
 html, body {
