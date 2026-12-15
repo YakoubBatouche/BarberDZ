@@ -396,6 +396,788 @@ async def _barber_push_test(request: _BarberRequest):
     return {"ok": True, "sent": result["sent"]}
 
 
+
+
+# Client PWA + reservation reminder push notifications.
+import asyncio as _client_push_asyncio
+import urllib.request as _client_push_urllib
+import urllib.error as _client_push_urllib_error
+from datetime import timedelta as _client_push_timedelta
+from zoneinfo import ZoneInfo as _client_push_zoneinfo
+
+def _require_client_for_push(request: _BarberRequest):
+    authorization = request.headers.get("authorization", "")
+    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    token = token or request.cookies.get("lumiere_token", "")
+    user = _barber_push_db.get_user_by_token(token)
+    if not user:
+        raise _BarberHTTPException(status_code=401, detail="Please sign in to enable reservation reminders.")
+    if user.get("role") != "client":
+        raise _BarberHTTPException(status_code=403, detail="Client account required.")
+    return user
+
+
+def _ensure_client_push_schema():
+    with _barber_push_db.get_connection() as conn:
+        if _barber_push_db.is_postgres():
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_subscriptions (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    endpoint TEXT NOT NULL UNIQUE,
+                    subscription_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_reminder_events (
+                    booking_id BIGINT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+                    reminder_type TEXT NOT NULL,
+                    sent_at TEXT NOT NULL,
+                    PRIMARY KEY (booking_id, reminder_type)
+                )
+            """)
+        else:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_subscriptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    endpoint TEXT NOT NULL UNIQUE,
+                    subscription_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_reminder_events (
+                    booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+                    reminder_type TEXT NOT NULL,
+                    sent_at TEXT NOT NULL,
+                    PRIMARY KEY (booking_id, reminder_type)
+                )
+            """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_client_push_user
+            ON client_push_subscriptions (user_id)
+        """)
+
+
+@app.get("/api/push/public-key")
+async def _client_push_public_key():
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    if not public_key:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "Reservation reminders are not configured yet."},
+            status_code=503,
+        )
+    return {"ok": True, "public_key": public_key}
+
+
+@app.get("/api/push/status")
+async def _client_push_status(request: _BarberRequest):
+    user = _require_client_for_push(request)
+    _ensure_client_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) AS c FROM client_push_subscriptions WHERE user_id = ?",
+            (user["id"],),
+        ).fetchone()["c"]
+    configured = bool(
+        _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+        and _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    )
+    return {
+        "ok": True,
+        "enabled": int(count or 0) > 0,
+        "subscription_count": int(count or 0),
+        "configured": configured,
+    }
+
+
+@app.post("/api/push/subscribe")
+async def _client_push_subscribe(request: _BarberRequest):
+    user = _require_client_for_push(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    endpoint = str(data.get("endpoint", "")).strip()
+    keys = data.get("keys") if isinstance(data.get("keys"), dict) else {}
+    p256dh = str(keys.get("p256dh", "")).strip()
+    auth = str(keys.get("auth", "")).strip()
+    if not endpoint.startswith("https://") or len(endpoint) > 4096 or not p256dh or not auth:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "The browser returned an invalid notification subscription."},
+            status_code=400,
+        )
+    if not (
+        _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+        and _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    ):
+        return _BarberJSONResponse(
+            {"ok": False, "error": "Reservation reminders are not configured on the server."},
+            status_code=503,
+        )
+    serialized = _barber_json.dumps(
+        {"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}},
+        separators=(",", ":"),
+    )
+    now = _barber_datetime.utcnow().isoformat(timespec="seconds")
+    _ensure_client_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        conn.execute("""
+            INSERT INTO client_push_subscriptions
+                (user_id, endpoint, subscription_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (endpoint) DO UPDATE SET
+                user_id = EXCLUDED.user_id,
+                subscription_json = EXCLUDED.subscription_json,
+                updated_at = EXCLUDED.updated_at
+        """, (user["id"], endpoint, serialized, now, now))
+    return {"ok": True, "subscribed": True}
+
+
+@app.post("/api/push/unsubscribe")
+async def _client_push_unsubscribe(request: _BarberRequest):
+    user = _require_client_for_push(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    endpoint = str(data.get("endpoint", "")).strip()
+    _ensure_client_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        if endpoint:
+            conn.execute(
+                "DELETE FROM client_push_subscriptions WHERE user_id = ? AND endpoint = ?",
+                (user["id"], endpoint),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM client_push_subscriptions WHERE user_id = ?",
+                (user["id"],),
+            )
+    return {"ok": True, "unsubscribed": True}
+
+
+def _client_push_parse_appointment(row, tz):
+    booking_date = str(row["booking_date"])
+    booking_time = str(row["booking_time"]).strip()
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return _client_push_datetime.strptime(booking_date + " " + booking_time, fmt).replace(tzinfo=tz)
+        except ValueError:
+            pass
+    for fmt in ("%I:%M %p", "%I:%M%p"):
+        try:
+            return _client_push_datetime.strptime(booking_date + " " + booking_time, "%Y-%m-%d " + fmt).replace(tzinfo=tz)
+        except ValueError:
+            pass
+    try:
+        parsed = _client_push_datetime.fromisoformat(booking_date + "T" + booking_time)
+        return parsed.replace(tzinfo=tz) if parsed.tzinfo is None else parsed.astimezone(tz)
+    except Exception:
+        return None
+
+
+async def _client_push_send_subscription(subscription, payload, private_key_path):
+    from pywebpush import webpush_async, WebPushException
+    try:
+        await webpush_async(
+            subscription_info=subscription,
+            data=_barber_json.dumps(payload, ensure_ascii=False),
+            vapid_private_key=private_key_path,
+            vapid_claims={
+                "sub": _barber_os.environ.get(
+                    "BARBER_PUSH_SUBJECT", "mailto:barber.hacen@barberdz.app"
+                )
+            },
+            ttl=3600,
+            timeout=12,
+        )
+        return True, False
+    except WebPushException as exc:
+        status = getattr(exc, "status_code", None)
+        return False, status in (404, 410)
+    except Exception:
+        _barber_push_logger.exception("A client reservation reminder could not be delivered.")
+        return False, False
+
+
+async def _dispatch_client_booking_reminders():
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    if not public_key or not private_key:
+        return {"ok": False, "error": "Push delivery is not configured.", "sent": 0}
+    try:
+        from pywebpush import webpush_async, WebPushException
+    except Exception:
+        _barber_push_logger.exception("pywebpush is unavailable for client reservation reminders.")
+        return {"ok": False, "error": "Push delivery dependency is unavailable.", "sent": 0}
+
+    tz = _client_push_zoneinfo("Africa/Algiers")
+    now = _barber_datetime.now(tz=tz)
+    grace_windows = {
+        "24h": _client_push_timedelta(hours=6),
+        "2h": _client_push_timedelta(minutes=60),
+    }
+    thresholds = {"24h": _client_push_timedelta(hours=24), "2h": _client_push_timedelta(hours=2)}
+    day_start = now.date().isoformat()
+    day_end = (now.date() + _client_push_timedelta(days=2)).isoformat()
+    _ensure_client_push_schema()
+
+    with _barber_push_db.get_connection() as conn:
+        bookings = conn.execute("""
+            SELECT id, client_id, booking_date, booking_time, status
+            FROM bookings
+            WHERE status = ? AND booking_date >= ? AND booking_date <= ?
+            ORDER BY booking_date ASC, booking_time ASC
+        """, ("confirmed", day_start, day_end)).fetchall()
+        booking_rows = [dict(row) for row in bookings]
+
+    if not booking_rows:
+        return {"ok": True, "checked": 0, "sent": 0, "skipped": 0}
+
+    private_key = private_key.replace("\\n", "\n")
+    private_key_path = None
+    sent = 0
+    checked = 0
+    skipped = 0
+    expired = 0
+    try:
+        with _barber_tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".pem", prefix="client-vapid-", delete=False
+        ) as key_file:
+            key_file.write(private_key)
+            key_file.flush()
+            private_key_path = key_file.name
+        try:
+            _barber_os.chmod(private_key_path, 0o600)
+        except Exception:
+            pass
+
+        for booking in booking_rows:
+            appointment = _client_push_parse_appointment(booking, tz)
+            if not appointment or appointment <= now:
+                skipped += 1
+                continue
+            until_appointment = appointment - now
+            reminder_type = None
+            for kind in ("24h", "2h"):
+                elapsed_since_target = thresholds[kind] - until_appointment
+                if _client_push_timedelta(0) <= elapsed_since_target < grace_windows[kind]:
+                    reminder_type = kind
+                    break
+            if not reminder_type:
+                continue
+            checked += 1
+            with _barber_push_db.get_connection() as conn:
+                already = conn.execute("""
+                    SELECT 1 FROM client_push_reminder_events
+                    WHERE booking_id = ? AND reminder_type = ?
+                """, (booking["id"], reminder_type)).fetchone()
+                if already:
+                    continue
+                subs = conn.execute("""
+                    SELECT id, endpoint, subscription_json
+                    FROM client_push_subscriptions
+                    WHERE user_id = ?
+                    ORDER BY id ASC
+                """, (booking["client_id"],)).fetchall()
+                subscriptions = [dict(row) for row in subs]
+
+            if not subscriptions:
+                continue
+
+            appointment_label = appointment.strftime("%d/%m/%Y at %H:%M")
+            if reminder_type == "24h":
+                title = "Your BarberDZ appointment is tomorrow"
+                body = "A reminder for your appointment on " + appointment_label + "."
+            else:
+                title = "Your BarberDZ appointment is in 2 hours"
+                body = "Your barber is expecting you at " + appointment_label + "."
+
+            delivered = 0
+            for sub in subscriptions:
+                try:
+                    subscription = _barber_json.loads(sub["subscription_json"])
+                except Exception:
+                    continue
+                ok, is_expired = await _client_push_send_subscription(
+                    subscription,
+                    {
+                        "title": title,
+                        "body": body,
+                        "url": "/",
+                        "tag": "barberdz-booking-" + str(booking["id"]) + "-" + reminder_type,
+                        "booking_id": booking["id"],
+                        "reminder": reminder_type,
+                    },
+                    private_key_path,
+                )
+                if ok:
+                    delivered += 1
+                if is_expired:
+                    expired += 1
+                    with _barber_push_db.get_connection() as conn:
+                        conn.execute(
+                            "DELETE FROM client_push_subscriptions WHERE id = ?",
+                            (sub["id"],),
+                        )
+
+            if delivered:
+                sent += delivered
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute("""
+                        INSERT INTO client_push_reminder_events (booking_id, reminder_type, sent_at)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT (booking_id, reminder_type) DO NOTHING
+                    """, (booking["id"], reminder_type, now.isoformat(timespec="seconds")))
+
+    finally:
+        if private_key_path:
+            try:
+                _barber_os.unlink(private_key_path)
+            except Exception:
+                pass
+
+    return {
+        "ok": True,
+        "checked": checked,
+        "sent": sent,
+        "skipped": skipped,
+        "expired_subscriptions": expired,
+        "timezone": "Africa/Algiers",
+    }
+
+
+def _verify_github_reminder_run(run_id, bearer_token):
+    if not run_id or not str(run_id).isdigit() or not bearer_token:
+        return False
+    url = "https://api.github.com/repos/YakoubBatouche/BarberDZ/actions/runs/" + str(run_id)
+    request = _client_push_urllib.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": "Bearer " + bearer_token,
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "BarberDZ-reminder-dispatch",
+        },
+        method="GET",
+    )
+    try:
+        with _client_push_urllib.urlopen(request, timeout=10) as response:
+            if response.status != 200:
+                return False
+            run = _barber_json.loads(response.read().decode("utf-8"))
+    except Exception:
+        _barber_push_logger.warning("Could not verify the GitHub Actions reminder run.", exc_info=True)
+        return False
+    repository = run.get("repository") or {}
+    workflow_path = str(run.get("path", "")).lstrip("/")
+    return bool(
+        repository.get("full_name", "").lower() == "yakoubbatouche/barberdz"
+        and workflow_path == ".github/workflows/barberdz-booking-reminders.yml"
+        and run.get("head_branch") == "main"
+        and run.get("event") in ("schedule", "workflow_dispatch")
+        and run.get("status") == "in_progress"
+    )
+
+
+@app.post("/api/cron/push-reminders")
+async def _client_push_reminder_dispatch(request: _BarberRequest):
+    authorization = request.headers.get("authorization", "")
+    bearer_token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    run_id = str(data.get("run_id", "")).strip()
+    verified = await _client_push_asyncio.to_thread(
+        _verify_github_reminder_run, run_id, bearer_token
+    )
+    if not verified:
+        return _BarberJSONResponse({"ok": False, "error": "Unauthorized reminder scheduler."}, status_code=401)
+    result = await _dispatch_client_booking_reminders()
+    return _BarberJSONResponse(result, status_code=200 if result.get("ok") else 503)
+
+
+@app.get("/service-worker.js")
+async def _client_service_worker():
+    worker = r"""
+self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; }
+  catch (_) { payload = { body: event.data ? event.data.text() : "You have an upcoming appointment." }; }
+  const title = payload.title || "BarberDZ reservation reminder";
+  const options = {
+    body: payload.body || "You have an upcoming appointment.",
+    icon: "/client-icon.svg",
+    badge: "/client-icon.svg",
+    tag: payload.tag || ("barberdz-" + Date.now()),
+    renotify: false,
+    data: { url: payload.url || "/" }
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin).href;
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
+    for (const client of windows) {
+      try {
+        if ("navigate" in client && client.url !== target) await client.navigate(target);
+        if ("focus" in client) return client.focus();
+      } catch (_) {}
+    }
+    return self.clients.openWindow(target);
+  }));
+});
+"""
+    return _BarberUIResponse(
+        content=worker,
+        media_type="application/javascript",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Service-Worker-Allowed": "/",
+        },
+    )
+
+
+@app.get("/manifest.webmanifest")
+async def _client_manifest():
+    return _BarberJSONResponse(
+        {
+            "id": "/",
+            "name": "BarberDZ",
+            "short_name": "BarberDZ",
+            "description": "Book your barber and manage your reservations.",
+            "start_url": "/?source=installed-app",
+            "scope": "/",
+            "display": "standalone",
+            "orientation": "portrait",
+            "background_color": "#101317",
+            "theme_color": "#101317",
+            "icons": [
+                {
+                    "src": "/client-icon.svg",
+                    "sizes": "any",
+                    "type": "image/svg+xml",
+                    "purpose": "any maskable",
+                }
+            ],
+        },
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+@app.get("/client-icon.svg")
+async def _client_pwa_icon():
+    svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+      <rect width="512" height="512" rx="112" fill="#101317"/>
+      <rect x="22" y="22" width="468" height="468" rx="96" fill="none" stroke="#d7b57a" stroke-width="12"/>
+      <path d="M128 364V148h52l76 112 76-112h52v216h-52V229l-76 111-76-111v135z" fill="#f4dfbd"/>
+      <circle cx="256" cy="412" r="12" fill="#d7b57a"/>
+    </svg>"""
+    return _BarberUIResponse(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+_CLIENT_PWA_SCRIPT = r"""
+<style id="barberdz-client-pwa-style">
+.bdz-pwa-backdrop{position:fixed;inset:0;z-index:14000;display:grid;place-items:end center;padding:16px;background:rgba(7,10,13,.64);backdrop-filter:blur(12px);opacity:0;transition:opacity .22s ease}
+.bdz-pwa-backdrop.is-visible{opacity:1}
+.bdz-pwa-card{width:min(100%,440px);padding:24px 22px calc(20px + env(safe-area-inset-bottom));border:1px solid rgba(215,181,122,.28);border-radius:24px;background:linear-gradient(155deg,#20262a,#111518 70%);color:#f6f1e7;box-shadow:0 24px 80px rgba(0,0,0,.45);font-family:inherit;transform:translateY(18px);transition:transform .24s ease}
+.bdz-pwa-backdrop.is-visible .bdz-pwa-card{transform:translateY(0)}
+.bdz-pwa-mark{width:54px;height:54px;display:grid;place-items:center;margin:0 auto 14px;border-radius:17px;background:#101317;border:1px solid rgba(215,181,122,.55);color:#e5c894;font-size:26px;font-weight:800}
+.bdz-pwa-kicker{text-align:center;color:#d7b57a;font-size:10px;font-weight:800;letter-spacing:.19em}
+.bdz-pwa-card h2{margin:9px 0 9px;text-align:center;font-size:24px;line-height:1.18;font-weight:750}
+.bdz-pwa-copy{margin:0 auto 17px;max-width:340px;color:#c1c7c7;text-align:center;font-size:13px;line-height:1.65}
+.bdz-pwa-benefits{display:grid;gap:9px;margin:0 0 20px;padding:13px 14px;border-radius:15px;background:rgba(255,255,255,.045);color:#e2e5e1;font-size:12px}
+.bdz-pwa-benefits span:before{content:"✦";margin-inline-end:9px;color:#d7b57a}
+.bdz-pwa-primary{width:100%;min-height:48px;border:0;border-radius:14px;background:linear-gradient(135deg,#e6c994,#c9a66e);color:#141719;font:inherit;font-size:14px;font-weight:800;cursor:pointer}
+.bdz-pwa-secondary{width:100%;min-height:42px;margin-top:7px;border:0;background:transparent;color:#aeb5b5;font:inherit;font-size:12px;cursor:pointer}
+.bdz-pwa-steps{margin:0 0 18px;padding:13px 15px;border-radius:14px;background:rgba(255,255,255,.05);color:#d9dfdc;font-size:13px;line-height:1.8}
+.bdz-pwa-close{position:absolute;top:13px;inset-inline-end:15px;width:34px;height:34px;border:0;border-radius:50%;background:rgba(255,255,255,.08);color:#e9ece8;font-size:22px;cursor:pointer}
+@media(min-width:700px){.bdz-pwa-backdrop{place-items:center}.bdz-pwa-card{padding-bottom:22px}}
+</style>
+<script id="barberdz-client-pwa-script">
+(() => {
+  if (window.__barberdzClientPwaReady) return;
+  window.__barberdzClientPwaReady = true;
+
+  const DISMISSED = "barberdz_install_dismissed_until";
+  const REMINDERS_DISMISSED = "barberdz_reminders_dismissed_until";
+  const INSTALLED = "barberdz_pwa_installed";
+  const TOKEN_KEY = "lumiere_auth_token";
+  let deferredInstallPrompt = null;
+  let activeBackdrop = null;
+  let reminderCheckTimer = null;
+
+  const isMobile = () => window.matchMedia("(max-width: 820px)").matches ||
+    /android|iphone|ipad|ipod/i.test(navigator.userAgent);
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isStandalone = () => Boolean(
+    window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true
+  );
+  const token = () => {
+    try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (_) { return ""; }
+  };
+  const later = (key, days) => {
+    try { localStorage.setItem(key, String(Date.now() + days * 86400000)); } catch (_) {}
+  };
+  const isSnoozed = (key) => {
+    try { return Number(localStorage.getItem(key) || 0) > Date.now(); } catch (_) { return false; }
+  };
+  const language = () => (document.documentElement.lang || "en").toLowerCase().slice(0, 2);
+  const words = {
+    en: {
+      kicker: "YOUR BARBER, ONE TAP AWAY",
+      installTitle: "Make BarberDZ feel like an app.",
+      installCopy: "Add BarberDZ to your phone for faster bookings, easy access and appointment reminders.",
+      benefits: ["Quick access from your home screen", "A clean, full-screen app experience", "Appointment reminders when you enable them"],
+      install: "Install BarberDZ", later: "Maybe later", stepsTitle: "Add BarberDZ to your Home Screen",
+      iosSteps: "1. Tap the Share button in Safari.\\n2. Choose “Add to Home Screen”.\\n3. Tap “Add” to finish.",
+      androidSteps: "Open your browser menu (⋮), then choose “Install app” or “Add to Home screen”.",
+      enableTitle: "Never miss your barber appointment.",
+      enableCopy: "Allow BarberDZ to send two useful reminders: one day before and two hours before your reservation.",
+      enable: "Enable reservation reminders", notNow: "Not now", enabled: "Reservation reminders are enabled.",
+      denied: "Notifications are blocked in your browser settings. You can allow them there and try again.",
+      failed: "We could not enable reminders right now. Please try again."
+    },
+    fr: {
+      kicker: "VOTRE BARBIER, À UN CLIC",
+      installTitle: "BarberDZ, comme une vraie application.",
+      installCopy: "Ajoutez BarberDZ à votre téléphone pour réserver plus vite et retrouver facilement vos rendez-vous.",
+      benefits: ["Accès rapide depuis l’écran d’accueil", "Une expérience plein écran", "Rappels de rendez-vous après activation"],
+      install: "Installer BarberDZ", later: "Plus tard", stepsTitle: "Ajouter BarberDZ à l’écran d’accueil",
+      iosSteps: "1. Touchez Partager dans Safari.\\n2. Choisissez « Sur l’écran d’accueil ».\\n3. Touchez « Ajouter ».",
+      androidSteps: "Ouvrez le menu du navigateur (⋮), puis choisissez « Installer l’application » ou « Ajouter à l’écran d’accueil ».",
+      enableTitle: "Ne manquez plus votre rendez-vous.",
+      enableCopy: "Autorisez deux rappels utiles : la veille et deux heures avant votre réservation.",
+      enable: "Activer les rappels", notNow: "Plus tard", enabled: "Les rappels sont activés.",
+      denied: "Les notifications sont bloquées dans les paramètres du navigateur.",
+      failed: "Impossible d’activer les rappels pour le moment. Réessayez."
+    },
+    ar: {
+      kicker: "حلاقك على بُعد لمسة واحدة",
+      installTitle: "أضف BarberDZ إلى هاتفك.",
+      installCopy: "ثبّت التطبيق على الشاشة الرئيسية لتسهيل الحجز والوصول إلى مواعيدك.",
+      benefits: ["وصول سريع من الشاشة الرئيسية", "تجربة استخدام بملء الشاشة", "تذكيرات بالمواعيد بعد تفعيلها"],
+      install: "إضافة BarberDZ", later: "لاحقاً", stepsTitle: "إضافة BarberDZ إلى الشاشة الرئيسية",
+      iosSteps: "1. اضغط على زر المشاركة في Safari.\\n2. اختر إضافة إلى الشاشة الرئيسية.\\n3. اضغط إضافة.",
+      androidSteps: "افتح قائمة المتصفح (⋮)، ثم اختر تثبيت التطبيق أو الإضافة إلى الشاشة الرئيسية.",
+      enableTitle: "لا تفوّت موعدك مع الحلاق.",
+      enableCopy: "فعّل تذكيرين: قبل الموعد بيوم وقبل ساعتين.",
+      enable: "تفعيل تذكيرات المواعيد", notNow: "ليس الآن", enabled: "تم تفعيل تذكيرات المواعيد.",
+      denied: "الإشعارات محظورة من إعدادات المتصفح. اسمح بها ثم أعد المحاولة.",
+      failed: "تعذر تفعيل التذكيرات الآن. حاول مرة أخرى."
+    }
+  };
+  const t = () => words[language()] || words.en;
+
+  function closeModal() {
+    if (!activeBackdrop) return;
+    const old = activeBackdrop;
+    activeBackdrop = null;
+    old.classList.remove("is-visible");
+    window.setTimeout(() => old.remove(), 220);
+  }
+
+  function modal(content) {
+    closeModal();
+    const backdrop = document.createElement("div");
+    backdrop.className = "bdz-pwa-backdrop";
+    backdrop.innerHTML = '<section class="bdz-pwa-card" role="dialog" aria-modal="true"></section>';
+    const card = backdrop.querySelector(".bdz-pwa-card");
+    card.innerHTML = content;
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) closeModal();
+    });
+    document.body.appendChild(backdrop);
+    activeBackdrop = backdrop;
+    requestAnimationFrame(() => backdrop.classList.add("is-visible"));
+    return card;
+  }
+
+  function showInstall() {
+    if (!isMobile() || isStandalone() || location.pathname.startsWith("/barber") ||
+        isSnoozed(DISMISSED) || activeBackdrop) return;
+    if (localStorage.getItem(INSTALLED) === "1") return;
+    const copy = t();
+    const card = modal(
+      '<button class="bdz-pwa-close" type="button" aria-label="Close">×</button>' +
+      '<div class="bdz-pwa-mark">B</div><div class="bdz-pwa-kicker">' + copy.kicker + '</div>' +
+      '<h2>' + copy.installTitle + '</h2><p class="bdz-pwa-copy">' + copy.installCopy + '</p>' +
+      '<div class="bdz-pwa-benefits">' + copy.benefits.map((item) => '<span>' + item + '</span>').join("") + '</div>' +
+      '<button class="bdz-pwa-primary" data-install type="button">' + copy.install + '</button>' +
+      '<button class="bdz-pwa-secondary" data-later type="button">' + copy.later + '</button>'
+    );
+    card.querySelector(".bdz-pwa-close").addEventListener("click", () => {
+      later(DISMISSED, 30); closeModal();
+    });
+    card.querySelector("[data-later]").addEventListener("click", () => {
+      later(DISMISSED, 30); closeModal();
+    });
+    card.querySelector("[data-install]").addEventListener("click", async () => {
+      if (deferredInstallPrompt) {
+        try {
+          await deferredInstallPrompt.prompt();
+          const choice = await deferredInstallPrompt.userChoice;
+          deferredInstallPrompt = null;
+          if (choice && choice.outcome === "accepted") {
+            try { localStorage.setItem(INSTALLED, "1"); } catch (_) {}
+            closeModal();
+            return;
+          }
+        } catch (_) {}
+      }
+      const steps = isIOS() ? copy.iosSteps : copy.androidSteps;
+      card.querySelector(".bdz-pwa-copy").textContent = copy.stepsTitle;
+      card.querySelector(".bdz-pwa-benefits").innerHTML =
+        '<div class="bdz-pwa-steps">' + steps.replace(/\\n/g, "<br>") + '</div>';
+      card.querySelector("[data-install]").textContent = copy.later;
+      card.querySelector("[data-install]").onclick = () => { later(DISMISSED, 30); closeModal(); };
+    });
+  }
+
+  function base64UrlToBytes(value) {
+    const padding = "=".repeat((4 - value.length % 4) % 4);
+    const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(base64);
+    const bytes = new Uint8Array(raw.length);
+    for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+    return bytes;
+  }
+
+  async function api(path, options) {
+    const response = await fetch(path, Object.assign({
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: Object.assign({ "Accept": "application/json" },
+        token() ? { "Authorization": "Bearer " + token() } : {})
+    }, options || {}));
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok === false) throw new Error(data.detail || data.error || "Request failed");
+    return data;
+  }
+
+  async function subscribeToReminders() {
+    if (!token()) throw new Error("Sign in to your client account first.");
+    if (!("Notification" in window) || !("serviceWorker" in navigator) ||
+        !("PushManager" in window)) throw new Error(t().failed);
+    const permissionPromise = Notification.permission === "default"
+      ? Notification.requestPermission()
+      : Promise.resolve(Notification.permission);
+    const permission = await permissionPromise;
+    if (permission !== "granted") throw new Error(permission === "denied" ? t().denied : t().failed);
+
+    const reg = await navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
+    const keyData = await api("/api/push/public-key");
+    let subscription = await reg.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: base64UrlToBytes(keyData.public_key)
+      });
+    }
+    await api("/api/push/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(subscription.toJSON())
+    });
+    return true;
+  }
+
+  function showReminderOptIn() {
+    if (!isStandalone() || !token() || !("Notification" in window) ||
+        Notification.permission === "denied" || isSnoozed(REMINDERS_DISMISSED) || activeBackdrop) return;
+    const copy = t();
+    const card = modal(
+      '<div class="bdz-pwa-mark">🔔</div><div class="bdz-pwa-kicker">BARBERDZ REMINDERS</div>' +
+      '<h2>' + copy.enableTitle + '</h2><p class="bdz-pwa-copy">' + copy.enableCopy + '</p>' +
+      '<button class="bdz-pwa-primary" data-enable type="button">' + copy.enable + '</button>' +
+      '<button class="bdz-pwa-secondary" data-later type="button">' + copy.notNow + '</button>'
+    );
+    card.querySelector("[data-later]").addEventListener("click", () => {
+      later(REMINDERS_DISMISSED, 14); closeModal();
+    });
+    card.querySelector("[data-enable]").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = "...";
+      try {
+        await subscribeToReminders();
+        closeModal();
+        showToast(copy.enabled);
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = copy.enable;
+        showToast(error && error.message ? error.message : copy.failed);
+      }
+    });
+  }
+
+  function showToast(message) {
+    const node = document.createElement("div");
+    node.textContent = message;
+    node.style.cssText = "position:fixed;z-index:14010;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:420px;margin:auto;padding:13px 16px;border-radius:13px;background:#20262a;color:#f6f1e7;border:1px solid rgba(215,181,122,.35);box-shadow:0 12px 40px rgba(0,0,0,.32);font-size:13px;line-height:1.5;text-align:center";
+    document.body.appendChild(node);
+    window.setTimeout(() => node.remove(), 3600);
+  }
+
+  async function checkReminderSetup() {
+    if (!isStandalone() || !token() || !("Notification" in window) ||
+        Notification.permission === "denied" || isSnoozed(REMINDERS_DISMISSED) || activeBackdrop) return;
+    try {
+      const status = await api("/api/push/status");
+      if (status.enabled) return;
+      showReminderOptIn();
+    } catch (_) {}
+  }
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+  });
+  window.addEventListener("appinstalled", () => {
+    try { localStorage.setItem(INSTALLED, "1"); } catch (_) {}
+    closeModal();
+  });
+  window.addEventListener("focus", checkReminderSetup);
+  window.addEventListener("pageshow", checkReminderSetup);
+  window.addEventListener("storage", (event) => {
+    if (event.key === TOKEN_KEY) checkReminderSetup();
+  });
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/service-worker.js", { scope: "/" }).catch(() => {});
+  }
+  if (isMobile() && !isStandalone() && !location.pathname.startsWith("/barber")) {
+    window.setTimeout(showInstall, 3200);
+  } else if (isStandalone()) {
+    checkReminderSetup();
+    let attempts = 0;
+    reminderCheckTimer = window.setInterval(() => {
+      attempts += 1;
+      checkReminderSetup();
+      if (attempts >= 30) window.clearInterval(reminderCheckTimer);
+    }, 2000);
+  }
+})();
+</script>
+"""
+
+
+
+
 _BARBER_PUSH_SERVICE_WORKER = r"""
 const BARBER_HOME = "/barber";
 
@@ -1769,10 +2551,16 @@ async def _barber_ui_adjustments(request, call_next):
         else:
             html += _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + _BARBER_PUSH_SCRIPT
     else:
+        if "</head>" in html:
+            html = html.replace(
+                "</head>",
+                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#101317"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BarberDZ"><link rel="apple-touch-icon" href="/client-icon.svg"></head>',
+                1,
+            )
         if "</body>" in html:
-            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + "</body>", 1)
+            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + _CLIENT_PWA_SCRIPT + "</body>", 1)
         else:
-            html += _CUSTOMER_HEADER_SCRIPT
+            html += _CUSTOMER_HEADER_SCRIPT + _CLIENT_PWA_SCRIPT
 
     headers = {
         key: value

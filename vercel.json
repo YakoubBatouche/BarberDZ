@@ -6,15 +6,7 @@
   "functions": {
     "app.py": {
       "maxDuration": 30,
-      "includeFiles": "source-parts/*.b64"
-    }
-  },
-  "schedules": {
-    "barberdz-booking-reminders": {
-      "schedule": "*/15 * * * *",
-      "timezone": "Africa/Algiers",
-      "path": "/api/cron/push-reminders",
-      "requestMethod": "POST"
+      "includeFiles": "app-source/*.b64"
     }
   }
 }
