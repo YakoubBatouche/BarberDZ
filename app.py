@@ -1914,6 +1914,43 @@ body.locale-ar .calendar-nav .cal-nav-btn {
     logger.info("Applied mobile RTL calendar arrow and persistent selected-day styling.")
 
 
+
+
+def patch_mobile_selected_time_visual_state() -> None:
+    css_file = APP_ROOT / "static" / "css" / "styles.css"
+    if css_file.is_file():
+        css = css_file.read_text(encoding="utf-8")
+        marker = "/* Mobile time-slot selection must override sticky touch hover */"
+        if marker not in css:
+            css += '''
+
+/* Mobile time-slot selection must override sticky touch hover */
+.slot-btn.selected,
+.slot-btn.selected:hover:not(:disabled),
+.slot-btn.selected:focus,
+.slot-btn.selected:focus-visible,
+.slot-btn.selected:active {
+  background: linear-gradient(145deg, var(--gold), #b98f58) !important;
+  border-color: var(--gold-soft) !important;
+  color: #13100b !important;
+  font-weight: 700 !important;
+  box-shadow: 0 4px 14px rgba(212, 175, 122, 0.28) !important;
+  transform: none !important;
+  opacity: 1 !important;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+@media (hover: none), (pointer: coarse) {
+  .slot-btn:hover:not(:disabled):not(.selected) {
+    border-color: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.03);
+  }
+}
+'''
+            css_file.write_text(css, encoding="utf-8")
+    logger.info("Applied persistent selected time-slot styling on touch devices.")
+
+
 patch_database_bundle()
 patch_frontend_bundle()
 patch_arabic_styles()
@@ -1924,6 +1961,7 @@ patch_registration_and_barber_dashboard_fixes()
 patch_client_account_validation_and_hero_cue()
 patch_mobile_visit_cards_and_algerian_phone()
 patch_mobile_calendar_arrows_and_selected_day()
+patch_mobile_selected_time_visual_state()
 
 sys.path.insert(0, str(APP_ROOT))
 spec = importlib.util.spec_from_file_location("lumiere_application", APP_FILE)
