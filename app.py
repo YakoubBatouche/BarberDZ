@@ -870,9 +870,9 @@ async def _client_manifest():
     return _BarberJSONResponse(
         {
             "id": "/",
-            "name": "باربر حسان",
-            "short_name": "باربر حسان",
-            "description": "احجز موعدك لدى باربر حسان وتابع حجوزاتك بسهولة.",
+            "name": "الحلاق حسان",
+            "short_name": "الحلاق حسان",
+            "description": "احجز موعدك لدى الحلاق حسان وتابع حجوزاتك بسهولة.",
             "start_url": "/?source=installed-app",
             "scope": "/",
             "display": "standalone",
@@ -969,12 +969,12 @@ _CLIENT_PWA_SCRIPT = r"""
   const words = {
     en: {
       kicker: "YOUR BARBER, ONE TAP AWAY",
-      installTitle: "Make Barber Hacen feel like an app.",
-      installCopy: "Add Barber Hacen to your phone for faster bookings, easy access and appointment reminders.",
+      installTitle: "Add the barber app to your phone.",
+      installCopy: "Add the barber app to your phone for faster bookings, easy access and appointment reminders.",
       benefits: ["Quick access from your home screen", "A clean, full-screen app experience", "Appointment reminders when you enable them"],
-      install: "Install Barber Hacen", later: "Maybe later", stepsTitle: "Add Barber Hacen to your Home Screen",
-      iosSteps: "1. Tap Share in Safari, or ⋯ in Chrome.\\n2. Choose “Add to Home Screen”.\\n3. Tap “Add” to finish.",
-      androidSteps: "Open your browser menu (⋮), then choose “Install app” or “Add to Home screen”.",
+      install: "Add the barber app", later: "Maybe later", stepsTitle: "Add the barber app to your Home Screen",
+      iosSteps: "1. Tap the Share button in your browser (Safari: the Share icon; Chrome: ⋯).\\n2. Find and tap “Add to Home Screen”.\\n3. Tap “Add” to confirm.",
+      androidSteps: "1. Open your browser menu (⋮).\\n2. Tap “Install app” or “Add to Home screen”.\\n3. Confirm the installation.",
       enableTitle: "Never miss your barber appointment.",
       enableCopy: "Allow BarberDZ to send two useful reminders: one day before and two hours before your reservation.",
       enable: "Enable reservation reminders", notNow: "Not now", enabled: "Reservation reminders are enabled.",
@@ -983,12 +983,12 @@ _CLIENT_PWA_SCRIPT = r"""
     },
     fr: {
       kicker: "VOTRE BARBIER, À UN CLIC",
-      installTitle: "Barber Hacen, comme une vraie application.",
-      installCopy: "Ajoutez Barber Hacen à votre téléphone pour réserver plus vite et retrouver facilement vos rendez-vous.",
+      installTitle: "Ajoutez l’application du barbier à votre téléphone.",
+      installCopy: "Ajoutez l’application du barbier à votre téléphone pour réserver plus vite et retrouver facilement vos rendez-vous.",
       benefits: ["Accès rapide depuis l’écran d’accueil", "Une expérience plein écran", "Rappels de rendez-vous après activation"],
-      install: "Installer Barber Hacen", later: "Plus tard", stepsTitle: "Ajouter Barber Hacen à l’écran d’accueil",
-      iosSteps: "1. Touchez Partager dans Safari ou ⋯ dans Chrome.\\n2. Choisissez « Sur l’écran d’accueil ».\\n3. Touchez « Ajouter ».",
-      androidSteps: "Ouvrez le menu du navigateur (⋮), puis choisissez « Installer l’application » ou « Ajouter à l’écran d’accueil ».",
+      install: "Ajouter l’application", later: "Plus tard", stepsTitle: "Ajouter l’application du barbier à l’écran d’accueil",
+      iosSteps: "1. Touchez le bouton Partager du navigateur (Safari : icône de partage ; Chrome : ⋯).\\n2. Choisissez « Sur l’écran d’accueil ».\\n3. Touchez « Ajouter » pour confirmer.",
+      androidSteps: "1. Ouvrez le menu du navigateur (⋮).\\n2. Choisissez « Installer l’application » ou « Ajouter à l’écran d’accueil ».\\n3. Confirmez l’installation.",
       enableTitle: "Ne manquez plus votre rendez-vous.",
       enableCopy: "Autorisez deux rappels utiles : la veille et deux heures avant votre réservation.",
       enable: "Activer les rappels", notNow: "Plus tard", enabled: "Les rappels sont activés.",
@@ -997,12 +997,12 @@ _CLIENT_PWA_SCRIPT = r"""
     },
     ar: {
       kicker: "حلاقك على بُعد لمسة واحدة",
-      installTitle: "أضف باربر حسان إلى هاتفك.",
-      installCopy: "أضف باربر حسان إلى الشاشة الرئيسية لتسهيل الحجز والوصول إلى مواعيدك.",
+      installTitle: "اضف تطبيق الحلاق الى هاتفك",
+      installCopy: "أضف تطبيق الحلاق حسان إلى الشاشة الرئيسية لتسهيل الحجز والوصول إلى مواعيدك.",
       benefits: ["وصول سريع من الشاشة الرئيسية", "تجربة استخدام بملء الشاشة", "تذكيرات بالمواعيد بعد تفعيلها"],
-      install: "إضافة باربر حسان", later: "لاحقاً", stepsTitle: "إضافة باربر حسان إلى الشاشة الرئيسية",
-      iosSteps: "1. اضغط مشاركة في Safari أو ⋯ في Chrome.\\n2. اختر «إضافة إلى الشاشة الرئيسية».\\n3. اضغط «إضافة».",
-      androidSteps: "افتح قائمة المتصفح (⋮)، ثم اختر تثبيت التطبيق أو الإضافة إلى الشاشة الرئيسية.",
+      install: "إضافة التطبيق", later: "لاحقاً", stepsTitle: "إضافة تطبيق الحلاق إلى الشاشة الرئيسية",
+      iosSteps: "1. اضغط على زر المشاركة في المتصفح (في Safari رمز المشاركة، وفي Chrome زر ⋯).\\n2. ابحث عن «إضافة إلى الشاشة الرئيسية» واضغط عليه.\\n3. اضغط «إضافة» للتأكيد.",
+      androidSteps: "1. افتح قائمة المتصفح (⋮).\\n2. اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».\\n3. أكّد التثبيت.",
       enableTitle: "لا تفوّت موعدك مع الحلاق.",
       enableCopy: "فعّل تذكيرين: قبل الموعد بيوم وقبل ساعتين.",
       enable: "تفعيل تذكيرات المواعيد", notNow: "ليس الآن", enabled: "تم تفعيل تذكيرات المواعيد.",
@@ -1070,18 +1070,8 @@ _CLIENT_PWA_SCRIPT = r"""
         } catch (_) {}
       }
 
-      if (isIOS() && typeof navigator.share === "function") {
-        try {
-          await navigator.share({
-            title: "باربر حسان",
-            text: "Add باربر حسان to your Home Screen",
-            url: window.location.href
-          });
-        } catch (_) {
-          // If the user closes the share sheet, the manual steps remain available.
-        }
-      }
-
+      // iOS does not expose an API to open the browser's Add to Home Screen menu.
+      // Show browser-specific instructions instead of opening the generic share sheet.
       const steps = isIOS() ? copy.iosSteps : copy.androidSteps;
       card.querySelector(".bdz-pwa-copy").textContent = copy.stepsTitle;
       card.querySelector(".bdz-pwa-benefits").innerHTML =
