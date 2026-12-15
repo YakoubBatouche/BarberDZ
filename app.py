@@ -217,8 +217,7 @@ def _patch_client_pwa_install_assets():
       }'''
             if _old_android_prompt in _pwa:
                 _pwa = _pwa.replace(_old_android_prompt, _new_android_prompt, 1)
-
-            _ios_pattern = r'if\\(ios\\(\\)\\)\\{\\s*instructions\\.innerHTML=''[^'']*'';'
+            _ios_pattern = r"""if\(ios\(\)\)\{\s*instructions\.innerHTML='[^']*';"""
             _ios_replacement = '''if(ios()){
         instructions.innerHTML='<strong>Add باربر حسان to your Home Screen</strong><span>1. Choose <b>Add to Home Screen</b> from the share options.</span><span>2. Tap <b>Add</b> to confirm.</span><small>Safari: tap Share. Chrome on iPhone: open ⋯ (or Share), then choose Add to Home Screen.</small>';
         if(typeof navigator.share==="function"){
@@ -239,7 +238,7 @@ def _patch_client_pwa_install_assets():
         try:
             _sw = _service_worker_path.read_text(encoding="utf-8")
             _sw, _cache_count = _client_pwa_re.subn(
-                r'const\\s+CACHE_NAME\\s*=\\s*["\'][^"\']+["\'];',
+                r"""const\s+CACHE_NAME\s*=\s*["'][^"']+["'];""",
                 'const CACHE_NAME = "barberdz-pwa-v2";',
                 _sw,
                 count=1,
