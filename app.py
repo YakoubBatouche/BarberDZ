@@ -402,7 +402,7 @@ async def _barber_push_test(request: _BarberRequest):
 import asyncio as _client_push_asyncio
 import urllib.request as _client_push_urllib
 import urllib.error as _client_push_urllib_error
-from datetime import timedelta as _client_push_timedelta
+from datetime import datetime as _client_push_datetime, timedelta as _client_push_timedelta
 from zoneinfo import ZoneInfo as _client_push_zoneinfo
 
 def _require_client_for_push(request: _BarberRequest):
