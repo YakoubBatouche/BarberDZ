@@ -200,9 +200,9 @@ init();"""
     const _cpuCores = Number(navigator.hardwareConcurrency || 0);
     this.isMobile = (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) || window.innerWidth < 760;
     this.quality = ((_deviceMemory > 0 && _deviceMemory <= 3) || (_cpuCores > 0 && _cpuCores <= 4)) ? 'low' : (this.isMobile ? 'medium' : 'high');
-    this.textureSizeHigh = this.quality === 'low' ? 384 : (this.quality === 'medium' ? 512 : 1024);
-    this.textureSizeLow = this.quality === 'low' ? 192 : (this.quality === 'medium' ? 256 : 512);
-    this.maxPixelRatio = this.quality === 'low' ? 0.9 : (this.quality === 'medium' ? 1.0 : 1.5);
+    this.textureSizeHigh = this.quality === 'low' ? 640 : (this.quality === 'medium' ? 768 : 1024);
+    this.textureSizeLow = this.quality === 'low' ? 320 : (this.quality === 'medium' ? 384 : 512);
+    this.maxPixelRatio = this.quality === 'low' ? 1.0 : (this.quality === 'medium' ? 1.2 : 1.5);
     this.frameInterval = this.quality === 'low' ? (1000 / 24) : (this.quality === 'medium' ? (1000 / 30) : (1000 / 45));
     this.animationFrameId = 0;
     this.lastFrameAt = 0;
@@ -235,7 +235,7 @@ init();"""
       });"""
         _renderer_new = """      this.renderer = new THREE.WebGLRenderer({
         canvas: this.canvas,
-        antialias: this.quality === 'high',
+        antialias: this.quality !== 'low',
         alpha: true,
         powerPreference: this.quality === 'low' ? 'low-power' : 'default',
         stencil: false,
@@ -251,7 +251,7 @@ init();"""
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;"""
         _pixel_new = """    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.maxPixelRatio));
     this.renderer.setSize(width, height);
-    this.renderer.shadowMap.enabled = this.quality === 'high';
+    this.renderer.shadowMap.enabled = this.quality !== 'low';
     if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;"""
         if _pixel_old in _studio:
             _studio = _studio.replace(_pixel_old, _pixel_new, 1)
@@ -266,7 +266,7 @@ init();"""
         if "this.textureSizeHigh" not in _texture_method:
             _texture_method = _texture_method.replace(
                 "    const anisotropy = this.renderer.capabilities.getMaxAnisotropy\n      ? Math.min(8, this.renderer.capabilities.getMaxAnisotropy())",
-                "    const _anisotropyLimit = this.quality === 'low' ? 1 : (this.quality === 'medium' ? 2 : 6);\n    const anisotropy = this.renderer.capabilities.getMaxAnisotropy\n      ? Math.min(_anisotropyLimit, this.renderer.capabilities.getMaxAnisotropy())",
+                "    const _anisotropyLimit = this.quality === 'low' ? 2 : (this.quality === 'medium' ? 4 : 8);\n    const anisotropy = this.renderer.capabilities.getMaxAnisotropy\n      ? Math.min(_anisotropyLimit, this.renderer.capabilities.getMaxAnisotropy())",
                 1,
             )
             _texture_method = _texture_method.replace("1024", "this.textureSizeHigh")
