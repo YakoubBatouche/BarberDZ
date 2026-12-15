@@ -456,6 +456,16 @@ def _ensure_client_push_schema():
                     PRIMARY KEY (booking_id, reminder_type)
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_confirmation_events (
+                    booking_id BIGINT PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
+                    due_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL,
+                    claimed_at TEXT,
+                    sent_at TEXT
+                )
+            """)
         else:
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS client_push_subscriptions (
@@ -475,10 +485,44 @@ def _ensure_client_push_schema():
                     PRIMARY KEY (booking_id, reminder_type)
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_confirmation_events (
+                    booking_id INTEGER PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
+                    due_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL,
+                    claimed_at TEXT,
+                    sent_at TEXT
+                )
+            """)
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_client_push_user
             ON client_push_subscriptions (user_id)
         """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_client_push_confirmation_due
+            ON client_push_confirmation_events (status, due_at)
+        """)
+
+
+def _schedule_client_booking_thank_you(booking):
+    booking_id = booking.get("id") if isinstance(booking, dict) else None
+    booking_status = str(booking.get("status", "")).lower() if isinstance(booking, dict) else ""
+    if not booking_id or booking_status != "confirmed":
+        return False
+
+    _ensure_client_push_schema()
+    now = _client_push_datetime.now(tz=_client_push_zoneinfo("Africa/Algiers"))
+    created_at = now.isoformat(timespec="seconds")
+    due_at = (now + _client_push_timedelta(minutes=3)).isoformat(timespec="seconds")
+    with _barber_push_db.get_connection() as conn:
+        conn.execute("""
+            INSERT INTO client_push_confirmation_events
+                (booking_id, due_at, status, created_at, claimed_at, sent_at)
+            VALUES (?, ?, 'pending', ?, NULL, NULL)
+            ON CONFLICT (booking_id) DO NOTHING
+        """, (booking_id, due_at, created_at))
+    return True
 
 
 @app.get("/api/push/public-key")
@@ -623,6 +667,115 @@ async def _client_push_send_subscription(subscription, payload, private_key_path
         return False, False
 
 
+async def _dispatch_client_booking_thank_you(now, private_key_path):
+    _ensure_client_push_schema()
+    now_iso = now.isoformat(timespec="seconds")
+    stale_claim = (now - _client_push_timedelta(minutes=10)).isoformat(timespec="seconds")
+    expiry_cutoff = (now - _client_push_timedelta(hours=24)).isoformat(timespec="seconds")
+
+    with _barber_push_db.get_connection() as conn:
+        conn.execute("""
+            UPDATE client_push_confirmation_events
+            SET status = 'pending', claimed_at = NULL
+            WHERE status = 'sending' AND claimed_at < ?
+        """, (stale_claim,))
+        conn.execute("""
+            UPDATE client_push_confirmation_events
+            SET status = 'expired', claimed_at = NULL
+            WHERE status = 'pending' AND created_at < ?
+        """, (expiry_cutoff,))
+        rows = conn.execute("""
+            SELECT e.booking_id, b.client_id, b.booking_date, b.booking_time, b.status
+            FROM client_push_confirmation_events e
+            JOIN bookings b ON b.id = e.booking_id
+            WHERE e.status = 'pending' AND e.due_at <= ?
+            ORDER BY e.due_at ASC
+            LIMIT 50
+        """, (now_iso,)).fetchall()
+        events = [dict(row) for row in rows]
+
+    delivered_events = 0
+    for event in events:
+        booking_id = event["booking_id"]
+        with _barber_push_db.get_connection() as conn:
+            claim = conn.execute("""
+                UPDATE client_push_confirmation_events
+                SET status = 'sending', claimed_at = ?
+                WHERE booking_id = ? AND status = 'pending'
+            """, (now_iso, booking_id))
+            if getattr(claim, "rowcount", 0) != 1:
+                continue
+
+        if str(event.get("status", "")).lower() != "confirmed":
+            with _barber_push_db.get_connection() as conn:
+                conn.execute("""
+                    UPDATE client_push_confirmation_events
+                    SET status = 'cancelled', claimed_at = NULL
+                    WHERE booking_id = ?
+                """, (booking_id,))
+            continue
+
+        with _barber_push_db.get_connection() as conn:
+            rows = conn.execute("""
+                SELECT id, subscription_json
+                FROM client_push_subscriptions
+                WHERE user_id = ?
+                ORDER BY id ASC
+            """, (event["client_id"],)).fetchall()
+            subscriptions = [dict(row) for row in rows]
+
+        if not subscriptions:
+            # Keep this event available for up to 24 hours in case the client enables notifications shortly after booking.
+            with _barber_push_db.get_connection() as conn:
+                conn.execute("""
+                    UPDATE client_push_confirmation_events
+                    SET status = 'pending', claimed_at = NULL
+                    WHERE booking_id = ?
+                """, (booking_id,))
+            continue
+
+        appointment_label = str(event.get("booking_date", "")) + " at " + str(event.get("booking_time", ""))
+        delivered = 0
+        for sub in subscriptions:
+            try:
+                subscription = _barber_json.loads(sub["subscription_json"])
+            except Exception:
+                continue
+            ok, is_expired = await _client_push_send_subscription(
+                subscription,
+                {
+                    "title": "Thank you for your booking!",
+                    "body": "Your appointment is confirmed for " + appointment_label + ". We look forward to seeing you.",
+                    "url": "/",
+                    "tag": "barberdz-booking-thank-you-" + str(booking_id),
+                    "booking_id": booking_id,
+                    "event": "booking_thank_you",
+                },
+                private_key_path,
+            )
+            if ok:
+                delivered += 1
+            if is_expired:
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute(
+                        "DELETE FROM client_push_subscriptions WHERE id = ?",
+                        (sub["id"],),
+                    )
+
+        final_status = "sent" if delivered else "pending"
+        sent_at = now_iso if delivered else None
+        with _barber_push_db.get_connection() as conn:
+            conn.execute("""
+                UPDATE client_push_confirmation_events
+                SET status = ?, sent_at = ?, claimed_at = NULL
+                WHERE booking_id = ?
+            """, (final_status, sent_at, booking_id))
+        if delivered:
+            delivered_events += 1
+
+    return delivered_events
+
+
 async def _dispatch_client_booking_reminders():
     public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
     private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
@@ -654,15 +807,13 @@ async def _dispatch_client_booking_reminders():
         """, ("confirmed", day_start, day_end)).fetchall()
         booking_rows = [dict(row) for row in bookings]
 
-    if not booking_rows:
-        return {"ok": True, "checked": 0, "sent": 0, "skipped": 0}
-
     private_key = private_key.replace("\\n", "\n")
     private_key_path = None
     sent = 0
     checked = 0
     skipped = 0
     expired = 0
+    thank_you_sent = 0
     try:
         with _barber_tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", suffix=".pem", prefix="client-vapid-", delete=False
@@ -753,6 +904,8 @@ async def _dispatch_client_booking_reminders():
                         ON CONFLICT (booking_id, reminder_type) DO NOTHING
                     """, (booking["id"], reminder_type, now.isoformat(timespec="seconds")))
 
+        thank_you_sent = await _dispatch_client_booking_thank_you(now, private_key_path)
+
     finally:
         if private_key_path:
             try:
@@ -764,6 +917,7 @@ async def _dispatch_client_booking_reminders():
         "ok": True,
         "checked": checked,
         "sent": sent,
+        "thank_you_sent": thank_you_sent,
         "skipped": skipped,
         "expired_subscriptions": expired,
         "timezone": "Africa/Algiers",
@@ -948,6 +1102,7 @@ _CLIENT_PWA_SCRIPT = r"""
   let deferredInstallPrompt = null;
   let activeBackdrop = null;
   let reminderCheckTimer = null;
+  let reminderBlockedDismissed = false;
 
   const isMobile = () => window.matchMedia("(max-width: 820px)").matches ||
     /android|iphone|ipad|ipod/i.test(navigator.userAgent) || isIOS();
@@ -978,7 +1133,8 @@ _CLIENT_PWA_SCRIPT = r"""
       enableTitle: "Never miss your barber appointment.",
       enableCopy: "Allow BarberDZ to send two useful reminders: one day before and two hours before your reservation.",
       enable: "Enable reservation reminders", notNow: "Not now", enabled: "Reservation reminders are enabled.",
-      denied: "Notifications are blocked in your browser settings. You can allow them there and try again.",
+      denied: "Notifications are blocked. In Chrome, open ⋮ → Settings → Site settings → Notifications → BarberDZ → Allow, then return and reload.",
+      deniedIos: "Notifications are blocked. On your iPhone, open Settings → Notifications → الحلاق حسان and turn on Allow Notifications, then reopen the app.",
       failed: "We could not enable reminders right now. Please try again."
     },
     fr: {
@@ -992,7 +1148,8 @@ _CLIENT_PWA_SCRIPT = r"""
       enableTitle: "Ne manquez plus votre rendez-vous.",
       enableCopy: "Autorisez deux rappels utiles : la veille et deux heures avant votre réservation.",
       enable: "Activer les rappels", notNow: "Plus tard", enabled: "Les rappels sont activés.",
-      denied: "Les notifications sont bloquées dans les paramètres du navigateur.",
+      denied: "Les notifications sont bloquées. Dans Chrome, ouvrez ⋮ → Paramètres → Paramètres des sites → Notifications → BarberDZ → Autoriser, puis revenez et actualisez.",
+      deniedIos: "Les notifications sont bloquées. Sur votre iPhone, ouvrez Réglages → Notifications → الحلاق حسان et activez Autoriser les notifications, puis rouvrez l’application.",
       failed: "Impossible d’activer les rappels pour le moment. Réessayez."
     },
     ar: {
@@ -1006,7 +1163,8 @@ _CLIENT_PWA_SCRIPT = r"""
       enableTitle: "لا تفوّت موعدك مع الحلاق.",
       enableCopy: "فعّل تذكيرين: قبل الموعد بيوم وقبل ساعتين.",
       enable: "تفعيل تذكيرات المواعيد", notNow: "ليس الآن", enabled: "تم تفعيل تذكيرات المواعيد.",
-      denied: "الإشعارات محظورة من إعدادات المتصفح. اسمح بها ثم أعد المحاولة.",
+      denied: "الإشعارات محظورة. افتح Chrome ثم ⋮ ← الإعدادات ← إعدادات المواقع ← الإشعارات ← BarberDZ ← السماح، ثم ارجع وحدّث الصفحة.",
+      deniedIos: "الإشعارات محظورة. على iPhone افتح الإعدادات ← الإشعارات ← الحلاق حسان، ثم فعّل السماح بالإشعارات وأعد فتح التطبيق.",
       failed: "تعذر تفعيل التذكيرات الآن. حاول مرة أخرى."
     }
   };
@@ -1130,19 +1288,26 @@ _CLIENT_PWA_SCRIPT = r"""
   }
 
   function showReminderOptIn() {
-    if (!isStandalone() || !token() || !("Notification" in window) ||
-        Notification.permission === "denied" || isSnoozed(REMINDERS_DISMISSED) || activeBackdrop) return;
+    const blocked = "Notification" in window && Notification.permission === "denied";
+    if (!isMobile() || (isIOS() && !isStandalone()) || !token() ||
+        !("Notification" in window) || !("serviceWorker" in navigator) ||
+        !("PushManager" in window) || isSnoozed(REMINDERS_DISMISSED) ||
+        (blocked && reminderBlockedDismissed) || activeBackdrop) return;
     const copy = t();
     const card = modal(
       '<div class="bdz-pwa-mark">🔔</div><div class="bdz-pwa-kicker">BARBERDZ REMINDERS</div>' +
-      '<h2>' + copy.enableTitle + '</h2><p class="bdz-pwa-copy">' + copy.enableCopy + '</p>' +
-      '<button class="bdz-pwa-primary" data-enable type="button">' + copy.enable + '</button>' +
+      '<h2>' + copy.enableTitle + '</h2><p class="bdz-pwa-copy">' +
+      (blocked ? (isIOS() ? copy.deniedIos : copy.denied) : copy.enableCopy) + '</p>' +
+      (blocked ? '' : '<button class="bdz-pwa-primary" data-enable type="button">' + copy.enable + '</button>') +
       '<button class="bdz-pwa-secondary" data-later type="button">' + copy.notNow + '</button>'
     );
     card.querySelector("[data-later]").addEventListener("click", () => {
-      later(REMINDERS_DISMISSED, 14); closeModal();
+      if (blocked) reminderBlockedDismissed = true;
+      else later(REMINDERS_DISMISSED, 14);
+      closeModal();
     });
-    card.querySelector("[data-enable]").addEventListener("click", async (event) => {
+    const enableButton = card.querySelector("[data-enable]");
+    if (enableButton) enableButton.addEventListener("click", async (event) => {
       const button = event.currentTarget;
       button.disabled = true;
       button.textContent = "...";
@@ -1167,11 +1332,16 @@ _CLIENT_PWA_SCRIPT = r"""
   }
 
   async function checkReminderSetup() {
-    if (!isStandalone() || !token() || !("Notification" in window) ||
-        Notification.permission === "denied" || isSnoozed(REMINDERS_DISMISSED) || activeBackdrop) return;
+    if (!isMobile() || (isIOS() && !isStandalone()) || !token() ||
+        !("Notification" in window) || !("serviceWorker" in navigator) ||
+        !("PushManager" in window) || isSnoozed(REMINDERS_DISMISSED) || activeBackdrop) return;
+    if (Notification.permission === "denied") {
+      showReminderOptIn();
+      return;
+    }
     try {
       const status = await api("/api/push/status");
-      if (status.enabled) return;
+      if (status.enabled && Notification.permission === "granted") return;
       showReminderOptIn();
     } catch (_) {}
   }
@@ -1186,6 +1356,9 @@ _CLIENT_PWA_SCRIPT = r"""
   });
   window.addEventListener("focus", checkReminderSetup);
   window.addEventListener("pageshow", checkReminderSetup);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkReminderSetup();
+  });
   window.addEventListener("storage", (event) => {
     if (event.key === TOKEN_KEY) checkReminderSetup();
   });
@@ -1193,10 +1366,13 @@ _CLIENT_PWA_SCRIPT = r"""
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/service-worker.js", { scope: "/" }).catch(() => {});
   }
-  if (isMobile() && !isStandalone() && !location.pathname.startsWith("/barber")) {
-    window.setTimeout(showInstall, 850);
-  } else if (isStandalone()) {
-    checkReminderSetup();
+  if (isMobile() && !location.pathname.startsWith("/barber")) {
+    if (!isStandalone()) {
+      window.setTimeout(showInstall, 850);
+      window.setTimeout(checkReminderSetup, 1500);
+    } else {
+      checkReminderSetup();
+    }
     let attempts = 0;
     reminderCheckTimer = window.setInterval(() => {
       attempts += 1;
@@ -2662,6 +2838,11 @@ async def _barber_send_booking_push_middleware(request: _BarberRequest, call_nex
         result = _barber_json.loads(body.decode("utf-8"))
         booking = result.get("booking") if result.get("ok") else None
         if booking:
+            if str(booking.get("status", "")).lower() == "confirmed":
+                try:
+                    _schedule_client_booking_thank_you(booking)
+                except Exception:
+                    _barber_push_logger.exception("A booking was confirmed, but its client thank-you notification could not be scheduled.")
             booking_date = str(booking.get("booking_date", ""))
             booking_time = str(booking.get("booking_time", ""))
             reference = str(booking.get("ref_code", booking.get("id", "")))
