@@ -633,27 +633,52 @@ _BARBER_NOTIFICATION_SCRIPT = r"""
 
   const playChime = () => {
     if (!soundEnabled || !audioContext || audioContext.state !== 'running') return;
+
+    // A brighter, repeated five-second alert. The browser/device volume still
+    // controls the final output level.
     const now = audioContext.currentTime;
     const notes = [
-      { frequency: 784, offset: 0 },
-      { frequency: 988, offset: 0.16 },
-      { frequency: 1174, offset: 0.32 }
+      { frequency: 784, offset: 0, duration: 0.28 },
+      { frequency: 988, offset: 0.22, duration: 0.28 },
+      { frequency: 1174, offset: 0.44, duration: 0.34 },
+      { frequency: 988, offset: 0.86, duration: 0.28 },
+      { frequency: 1174, offset: 1.08, duration: 0.38 }
     ];
 
-    notes.forEach((note) => {
-      const oscillator = audioContext.createOscillator();
-      const gain = audioContext.createGain();
-      const start = now + note.offset;
-      oscillator.type = 'sine';
-      oscillator.frequency.setValueAtTime(note.frequency, start);
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.exponentialRampToValueAtTime(0.095, start + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.34);
-      oscillator.connect(gain);
-      gain.connect(audioContext.destination);
-      oscillator.start(start);
-      oscillator.stop(start + 0.36);
-    });
+    for (let repeat = 0; repeat < 3; repeat += 1) {
+      const cycleOffset = repeat * 1.62;
+      notes.forEach((note) => {
+        const start = now + cycleOffset + note.offset;
+        const oscillator = audioContext.createOscillator();
+        const overtone = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        const overtoneGain = audioContext.createGain();
+
+        oscillator.type = 'sine';
+        oscillator.frequency.setValueAtTime(note.frequency, start);
+        overtone.type = 'triangle';
+        overtone.frequency.setValueAtTime(note.frequency * 2, start);
+
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.21, start + 0.025);
+        gain.gain.setValueAtTime(0.16, start + note.duration * 0.48);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + note.duration);
+
+        overtoneGain.gain.setValueAtTime(0.0001, start);
+        overtoneGain.gain.exponentialRampToValueAtTime(0.035, start + 0.03);
+        overtoneGain.gain.exponentialRampToValueAtTime(0.0001, start + note.duration * 0.82);
+
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        overtone.connect(overtoneGain);
+        overtoneGain.connect(audioContext.destination);
+
+        oscillator.start(start);
+        overtone.start(start);
+        oscillator.stop(start + note.duration + 0.02);
+        overtone.stop(start + note.duration);
+      });
+    }
   };
 
   async function toggleSound() {
