@@ -157,6 +157,101 @@ init();"""
     _logger.info("Applied uncached barber bookings, newest-first order visibility, and live dashboard refresh.")
 
 
+
+def _patch_client_pwa_install_assets():
+    """Set the customer PWA's Arabic home-screen name and improve install handoff."""
+    import json as _client_pwa_json
+    import logging as _client_pwa_logging
+    import re as _client_pwa_re
+
+    _logger = _client_pwa_logging.getLogger("client.pwa-install")
+    _static_root = Path("/tmp/lumiere-barber-runtime/static")
+
+    _manifest_path = _static_root / "manifest.webmanifest"
+    if _manifest_path.is_file():
+        try:
+            _manifest = _client_pwa_json.loads(_manifest_path.read_text(encoding="utf-8"))
+            _manifest["name"] = "باربر حسان"
+            _manifest["short_name"] = "باربر حسان"
+            _manifest_path.write_text(
+                _client_pwa_json.dumps(_manifest, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+        except Exception:
+            _logger.warning("Could not update the customer PWA manifest name.", exc_info=True)
+
+    _index_path = _static_root / "index.html"
+    if _index_path.is_file():
+        try:
+            _html = _index_path.read_text(encoding="utf-8")
+            _html, _title_count = _client_pwa_re.subn(
+                r'(<meta\s+name=["\']apple-mobile-web-app-title["\']\s+content=["\'])[^"\']*(["\']\s*/?>)',
+                lambda _match: _match.group(1) + "باربر حسان" + _match.group(2),
+                _html,
+                count=1,
+                flags=_client_pwa_re.IGNORECASE,
+            )
+            if _title_count:
+                _index_path.write_text(_html, encoding="utf-8")
+            else:
+                _logger.warning("Could not find the iOS home-screen title meta tag.")
+        except Exception:
+            _logger.warning("Could not update the iOS home-screen title.", exc_info=True)
+
+    _pwa_path = _static_root / "js" / "pwa.js"
+    if _pwa_path.is_file():
+        try:
+            _pwa = _pwa_path.read_text(encoding="utf-8")
+            _old_android_prompt = '''if(deferredInstallPrompt){
+        deferredInstallPrompt.prompt(); const choice=await deferredInstallPrompt.userChoice; deferredInstallPrompt=null;
+        if(choice&&choice.outcome==="accepted"){try{localStorage.setItem(INSTALLED,"1");}catch{}close();return;}
+      }'''
+            _new_android_prompt = '''if(deferredInstallPrompt){
+        const installEvent=deferredInstallPrompt;
+        deferredInstallPrompt=null;
+        try{
+          await installEvent.prompt();
+          const choice=await installEvent.userChoice;
+          if(choice&&choice.outcome==="accepted"){try{localStorage.setItem(INSTALLED,"1");}catch{}close();return;}
+        }catch(_installError){}
+      }'''
+            if _old_android_prompt in _pwa:
+                _pwa = _pwa.replace(_old_android_prompt, _new_android_prompt, 1)
+
+            _ios_pattern = r'if\\(ios\\(\\)\\)\\{\\s*instructions\\.innerHTML=''[^'']*'';'
+            _ios_replacement = '''if(ios()){
+        instructions.innerHTML='<strong>Add باربر حسان to your Home Screen</strong><span>1. Choose <b>Add to Home Screen</b> from the share options.</span><span>2. Tap <b>Add</b> to confirm.</span><small>Safari: tap Share. Chrome on iPhone: open ⋯ (or Share), then choose Add to Home Screen.</small>';
+        if(typeof navigator.share==="function"){
+          try{
+            await navigator.share({title:"باربر حسان",text:"Add Barber Hacen to your Home Screen",url:window.location.href});
+          }catch(_shareError){/* The user closed the share sheet; keep the steps visible. */}
+        }
+      }'''
+            _pwa, _ios_count = _client_pwa_re.subn(_ios_pattern, _ios_replacement, _pwa, count=1)
+            if not _ios_count and "navigator.share({title:" not in _pwa:
+                _logger.warning("Could not locate the iOS install fallback in the PWA script.")
+            _pwa_path.write_text(_pwa, encoding="utf-8")
+        except Exception:
+            _logger.warning("Could not update the PWA install interaction.", exc_info=True)
+
+    _service_worker_path = _static_root / "service-worker.js"
+    if _service_worker_path.is_file():
+        try:
+            _sw = _service_worker_path.read_text(encoding="utf-8")
+            _sw, _cache_count = _client_pwa_re.subn(
+                r'const\\s+CACHE_NAME\\s*=\\s*["\'][^"\']+["\'];',
+                'const CACHE_NAME = "barberdz-pwa-v2";',
+                _sw,
+                count=1,
+            )
+            if _cache_count:
+                _service_worker_path.write_text(_sw, encoding="utf-8")
+        except Exception:
+            _logger.warning("Could not bump the PWA cache version.", exc_info=True)
+
+
+_patch_client_pwa_install_assets()
+
 _patch_barber_booking_assets()
 
 from starlette.responses import Response as _BarberUIResponse
