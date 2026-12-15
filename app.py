@@ -67,6 +67,28 @@ if _legacy_barber_login_guard not in _source:
     raise RuntimeError("Could not safely detect the legacy barber login patch.")
 _source = _source.replace(_legacy_barber_login_guard, _safe_barber_login_guard, 1)
 
+# Ensure the signed-out client modal renders its login form when the guest
+# header button is tapped. The legacy handler opened an empty modal shell.
+_legacy_guest_login_open = '''    new_open_client = """async function openClientModal() {
+  if (!state.user || state.user.role !== 'client') {
+    state.clientAuthMode = 'login';
+    state.clientAuthError = '';
+  }
+  openModal(els.clientModal);"""'''
+_fixed_guest_login_open = '''    new_open_client = """async function openClientModal() {
+  if (!state.user || state.user.role !== 'client') {
+    state.clientAuthMode = 'login';
+    state.clientAuthError = '';
+  }
+  openModal(els.clientModal);
+  if (!state.user || state.user.role !== 'client') {
+    renderClientModal();
+  }"""'''
+if _legacy_guest_login_open in _source:
+    _source = _source.replace(_legacy_guest_login_open, _fixed_guest_login_open, 1)
+elif _fixed_guest_login_open not in _source:
+    raise RuntimeError("Could not safely patch the guest login modal renderer.")
+
 exec(compile(_source, str(Path(__file__).resolve()), "exec"), globals())
 
 
