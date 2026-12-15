@@ -1951,6 +1951,175 @@ def patch_mobile_selected_time_visual_state() -> None:
     logger.info("Applied persistent selected time-slot styling on touch devices.")
 
 
+
+
+def patch_standalone_barber_portal() -> None:
+    """Make /barber a dedicated login-first page, separate from the public site."""
+    js_file = APP_ROOT / "static" / "js" / "app.js"
+    if js_file.is_file():
+        js = js_file.read_text(encoding="utf-8")
+        if "const IS_DEDICATED_BARBER_PORTAL" not in js:
+            js = js.replace(
+                "let studio3d = null;\n\nasync function init() {",
+                "const IS_DEDICATED_BARBER_PORTAL = window.location.pathname === '/barber' || window.location.pathname.startsWith('/barber/');\n\nlet studio3d = null;\n\nasync function init() {",
+                1
+            )
+        boot_marker = """  document.querySelectorAll('[data-locale]').forEach((button) => {
+    button.addEventListener('click', () => setLocale(button.dataset.locale));
+  });
+  els.brandIcon.innerHTML = getServiceIcon('scissors');"""
+        boot_replacement = """  document.querySelectorAll('[data-locale]').forEach((button) => {
+    button.addEventListener('click', () => setLocale(button.dataset.locale));
+  });
+  if (IS_DEDICATED_BARBER_PORTAL) {
+    bindBarberPortalEvents();
+    await refreshSession();
+    if (state.user && state.user.role === 'barber') {
+      try { await refreshBarberData(); }
+      catch (error) { showToast(error.message || 'Could not load the barber dashboard.', true); }
+    } else {
+      state.user = null;
+    }
+    renderBarberModal();
+    return;
+  }
+  els.brandIcon.innerHTML = getServiceIcon('scissors');"""
+        if boot_marker in js:
+            js = js.replace(boot_marker, boot_replacement, 1)
+
+        if "function bindBarberPortalEvents()" not in js:
+            portal_events = """function bindBarberPortalEvents() {
+  els.barberModalClose.innerHTML = UI_ICONS.logout;
+  els.barberModalClose.setAttribute('aria-label', 'Sign out');
+  els.barberModalClose.addEventListener('click', async () => {
+    try { await api.logout(); } catch { /* local token is removed regardless */ }
+    setToken('');
+    state.user = null;
+    state.barberBookings = [];
+    state.barberServices = [];
+    state.barberClosedDays = [];
+    state.barberStats = { today: 0, upcoming: 0, cancelled: 0, completed: 0 };
+    renderBarberModal();
+  });
+  els.actionModalClose.innerHTML = UI_ICONS.close;
+  els.actionModalClose.addEventListener('click', () => closeModal(els.actionModal));
+  els.actionModal.addEventListener('click', (event) => {
+    if (event.target === els.actionModal) closeModal(els.actionModal);
+  });
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && els.actionModal.classList.contains('open')) closeModal(els.actionModal);
+  });
+}
+
+"""
+            js = js.replace("function bindGlobalEvents() {", portal_events + "function bindGlobalEvents() {", 1)
+
+        js = js.replace(
+            "function renderBarberModal() {\n  if (!state.user || state.user.role !== 'barber') {",
+            """function renderBarberModal() {
+  const barberPanel = els.barberModal.querySelector('.modal-panel');
+  if (!state.user || state.user.role !== 'barber') {
+    barberPanel.classList.add('login-mode');
+    els.barberModalClose.hidden = true;""",
+            1
+        )
+        bt = chr(96)
+        js = js.replace(
+            "  const statsHtml = " + bt,
+            """  barberPanel.classList.remove('login-mode');
+  els.barberModalClose.hidden = false;
+  if (IS_DEDICATED_BARBER_PORTAL) {
+    els.barberModalTitle.innerHTML = UI_ICONS.shield + '<span>Barber Hacen · Dashboard</span>';
+  }
+  const statsHtml = """ + bt,
+            1
+        )
+        js = js.replace(
+            "        renderTopBar();\n        await refreshBarberData();",
+            "        if (!IS_DEDICATED_BARBER_PORTAL) renderTopBar();\n        await refreshBarberData();",
+            1
+        )
+        js_file.write_text(js, encoding="utf-8")
+
+    html = """<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0d12">
+<meta name="robots" content="noindex,nofollow">
+<title>Barber Hacen | Dashboard</title>
+<link rel="stylesheet" href="/static/css/styles.css">
+</head>
+<body class="barber-portal-page">
+<header class="portal-topline">
+  <div class="portal-brand"><span class="portal-brand-mark">BH</span><span><strong>Barber Hacen</strong><small>لوحة إدارة الحلاق</small></span></div>
+  <div class="language-switch"><button data-locale="ar" type="button">عربي</button><button data-locale="fr" type="button">FR</button><button data-locale="en" type="button">EN</button></div>
+</header>
+<main class="portal-main">
+  <div class="portal-heading"><h1>إدارة الصالون</h1><p>المواعيد والخدمات وجدول العمل في مكان واحد.</p></div>
+  <div class="modal-overlay open" id="barber-modal" role="dialog" aria-modal="true">
+    <div class="modal-panel wide portal-panel">
+      <div class="modal-header"><div class="modal-title" id="barber-modal-title"></div><button class="icon-close-btn" id="barber-modal-close" type="button" aria-label="Sign out" hidden></button></div>
+      <div class="modal-body" id="barber-modal-body"></div>
+    </div>
+  </div>
+</main>
+<div class="modal-overlay" id="action-modal" role="dialog" aria-modal="true">
+  <div class="modal-panel"><div class="modal-header"><div class="modal-title" id="action-modal-title"></div><button class="icon-close-btn" id="action-modal-close" type="button"></button></div><div class="modal-body" id="action-modal-body"></div></div>
+</div>
+<div class="toast-container" id="toast-container"></div>
+<script type="module" src="/static/js/app.js"></script>
+</body>
+</html>
+"""
+    (APP_ROOT / "static" / "barber.html").write_text(html, encoding="utf-8")
+
+    application_file = APP_ROOT / "application.py"
+    if application_file.is_file():
+        application = application_file.read_text(encoding="utf-8")
+        application = application.replace(
+            'return FileResponse(STATIC_DIR / "index.html")\n\n\n# Public account and service routes.',
+            'return FileResponse(STATIC_DIR / "barber.html")\n\n\n# Public account and service routes.',
+            1
+        )
+        application_file.write_text(application, encoding="utf-8")
+
+    css_file = APP_ROOT / "static" / "css" / "styles.css"
+    if css_file.is_file():
+        css = css_file.read_text(encoding="utf-8")
+        marker = "/* Standalone Barber Hacen portal shell */"
+        if marker not in css:
+            css += """
+/* Standalone Barber Hacen portal shell */
+body.barber-portal-page { min-height:100%; height:auto; overflow-x:hidden; overflow-y:auto; background:radial-gradient(ellipse at 50% 0%,rgba(212,175,122,.13),transparent 48%),#0b0d12; font-family:'Alexandria','Plus Jakarta Sans',sans-serif; user-select:text; }
+.barber-portal-page .portal-topline,.barber-portal-page .portal-main { width:min(1240px,calc(100% - 32px)); margin:0 auto; }
+.barber-portal-page .portal-topline { padding:max(16px,env(safe-area-inset-top)) 0 12px; display:flex; align-items:center; justify-content:space-between; gap:14px; }
+.barber-portal-page .portal-brand { display:flex; align-items:center; gap:10px; color:var(--text-primary); }
+.barber-portal-page .portal-brand small { display:block; margin-top:3px; color:var(--text-secondary); }
+.barber-portal-page .portal-brand-mark { display:grid; place-items:center; width:40px; height:40px; border-radius:13px; color:#15110b; background:linear-gradient(145deg,var(--gold-soft),#b98f58); font-weight:800; }
+.barber-portal-page .portal-heading { margin:12px 0 20px; }
+.barber-portal-page .portal-heading h1 { font-size:1.5rem; }
+.barber-portal-page .portal-heading p { margin-top:6px; color:var(--text-secondary); }
+.barber-portal-page #barber-modal { position:static; display:flex !important; width:100%; min-height:220px; padding:0; background:transparent; backdrop-filter:none; -webkit-backdrop-filter:none; }
+.barber-portal-page #barber-modal .portal-panel { width:100%; max-width:none; max-height:none; min-height:420px; border-radius:22px; }
+.barber-portal-page #barber-modal .portal-panel.login-mode { width:min(470px,100%); min-height:0; max-height:none; margin:4vh auto; }
+.barber-portal-page #barber-modal .modal-body { overflow:visible; }
+.barber-portal-page .language-switch { position:static; flex-shrink:0; }
+.barber-portal-page #action-modal { position:fixed; inset:0; z-index:100; background:rgba(7,9,13,.82); backdrop-filter:blur(12px); }
+@media(max-width:680px) {
+ .barber-portal-page .portal-topline,.barber-portal-page .portal-main { width:calc(100% - 22px); }
+ .barber-portal-page .portal-heading { margin:6px 0 14px; }
+ .barber-portal-page #barber-modal .modal-body { padding:15px 12px; }
+ .barber-portal-page #barber-modal .modal-header { padding:14px; }
+ .barber-portal-page .barber-tabs-row { overflow-x:auto; flex-wrap:nowrap; }
+ .barber-portal-page .barber-tab-btn { flex:0 0 auto; }
+}
+"""
+            css_file.write_text(css, encoding="utf-8")
+    logger.info("Created dedicated login-first barber admin page at /barber.")
+
+
 patch_database_bundle()
 patch_frontend_bundle()
 patch_arabic_styles()
@@ -1962,6 +2131,7 @@ patch_client_account_validation_and_hero_cue()
 patch_mobile_visit_cards_and_algerian_phone()
 patch_mobile_calendar_arrows_and_selected_day()
 patch_mobile_selected_time_visual_state()
+patch_standalone_barber_portal()
 
 sys.path.insert(0, str(APP_ROOT))
 spec = importlib.util.spec_from_file_location("lumiere_application", APP_FILE)
