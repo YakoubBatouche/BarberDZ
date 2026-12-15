@@ -118,7 +118,7 @@ _CUSTOMER_HEADER_SCRIPT = r"""
       const path = new URL(value, window.location.origin).pathname.replace(/\/+$/, '');
       return path === '/barber';
     } catch (_) {
-      return /^\/barber(?:[/?#]|$)/i.test(value);
+      return value === '/barber' || value.startsWith('/barber?') || value.startsWith('/barber#');
     }
   };
   const removeBarberShortcut = () => {
@@ -138,7 +138,7 @@ _CUSTOMER_HEADER_SCRIPT = r"""
     });
     document.querySelectorAll('button[onclick], [role="link"][onclick]').forEach((el) => {
       const action = el.getAttribute('onclick') || '';
-      if (/\/barber(?:[/?#'" ]|$)/i.test(action)) el.remove();
+      if (action.includes('/barber')) el.remove();
     });
   };
   removeBarberShortcut();
