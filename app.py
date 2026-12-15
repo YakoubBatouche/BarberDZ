@@ -1280,7 +1280,7 @@ def _client_render_gold_barber_icon(size=192):
     line(93, 101, 99, 107, (113, 68, 8), 1)
     line(99, 101, 93, 107, (113, 68, 8), 1)
 
-    raw = b"".join(b"\\x00" + bytes(row) for row in pixels)
+    raw = b"".join(b"\x00" + bytes(row) for row in pixels)
 
     def chunk(tag, data):
         return (
@@ -1289,7 +1289,7 @@ def _client_render_gold_barber_icon(size=192):
             + _client_icon_struct.pack("!I", _client_icon_zlib.crc32(tag + data) & 0xffffffff)
         )
 
-    png = b"\\x89PNG\\r\\n\\x1a\\n"
+    png = b"\x89PNG\r\n\x1a\n"
     png += chunk(b"IHDR", _client_icon_struct.pack("!2I5B", size, size, 8, 2, 0, 0, 0))
     png += chunk(b"IDAT", _client_icon_zlib.compress(raw, 9))
     png += chunk(b"IEND", b"")
