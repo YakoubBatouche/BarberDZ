@@ -251,8 +251,8 @@ init();"""
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;"""
         _pixel_new = """    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.maxPixelRatio));
     this.renderer.setSize(width, height);
-    this.renderer.shadowMap.enabled = this.quality !== 'low';
-    if (this.renderer.shadowMap.enabled) this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;"""
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = this.quality === 'low' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;"""
         if _pixel_old in _studio:
             _studio = _studio.replace(_pixel_old, _pixel_new, 1)
         elif _pixel_new not in _studio:
