@@ -504,6 +504,105 @@ html.performance-lite .text-area {
             _css += "\n" + _mobile_perf_css
             _css_path.write_text(_css, encoding="utf-8")
 
+
+    # Complete Arabic/French localization for customer reservations, account and loading UI.
+    # This only extends the existing phrase dictionary; it does not alter booking behavior.
+    _i18n_path = _runtime_root / "static" / "js" / "i18n.js"
+    if _i18n_path.is_file():
+        import json as _locale_json
+        _i18n_js = _i18n_path.read_text(encoding="utf-8")
+        _locale_phrases = [
+            ("My Reservations", "Mes réservations", "حجوزاتي"),
+            ("History", "Historique", "سجل الحجوزات"),
+            ("Loading your reservations...", "Chargement de vos réservations...", "جارٍ تحميل حجوزاتك..."),
+            ("Your bookings", "Vos réservations", "حجوزاتك"),
+            ("You have no active reservations.", "Vous n’avez aucune réservation active.", "ليس لديك حجوزات نشطة."),
+            ("Your completed and cancelled bookings will appear here.", "Vos rendez-vous terminés et annulés apparaîtront ici.", "ستظهر هنا مواعيدك المكتملة والملغاة."),
+            ("You have no barber sessions yet.", "Vous n’avez pas encore de rendez-vous chez le barbier.", "ليس لديك أي مواعيد حلاقة بعد."),
+            ("Confirmed", "Confirmé", "مؤكد"),
+            ("Cancelled by Barber", "Annulé par le barbier", "ألغاه الحلاق"),
+            ("Note from Your Barber", "Note de votre barbier", "ملاحظة من الحلاق"),
+            ("Cancel Booking", "Annuler la réservation", "إلغاء الحجز"),
+            ("Booking cancelled.", "Réservation annulée.", "تم إلغاء الحجز."),
+            ("Enter your phone number", "Saisissez votre numéro de téléphone", "أدخل رقم هاتفك"),
+            ("Please wait...", "Veuillez patienter...", "يرجى الانتظار..."),
+            ("Signing in...", "Connexion...", "جارٍ تسجيل الدخول..."),
+            ("Signing out...", "Déconnexion...", "جارٍ تسجيل الخروج..."),
+            ("Signed out cleanly.", "Déconnexion effectuée.", "تم تسجيل الخروج بنجاح."),
+            ("Creating your profile", "Création de votre profil", "جارٍ إنشاء ملفك الشخصي"),
+            ("Please wait while we securely set up your account.", "Veuillez patienter pendant la création sécurisée de votre compte.", "يرجى الانتظار ريثما نُعدّ حسابك بأمان."),
+            ("Signing you in", "Connexion en cours", "جارٍ تسجيل دخولك"),
+            ("Verifying your details securely.", "Vérification sécurisée de vos informations.", "جارٍ التحقق من بياناتك بأمان."),
+            ("Confirming your reservation", "Confirmation de votre réservation", "جارٍ تأكيد حجزك"),
+            ("Checking the selected time and securing your barber session...", "Vérification de l’horaire choisi et confirmation de votre rendez-vous...", "جارٍ التحقق من الوقت المختار وتأكيد موعدك..."),
+            ("Your luxury barber chair is reserved.", "Votre fauteuil de barbier est réservé.", "تم حجز موعدك لدى الحلاق."),
+            ("You can view status and updates anytime in My Bookings.", "Vous pouvez consulter le statut et les mises à jour à tout moment dans Mes réservations.", "يمكنك الاطلاع على حالة الحجز وتحديثاته في أي وقت من خلال حجوزاتي."),
+            ("Select language", "Choisir la langue", "اختيار اللغة"),
+            ("English", "Anglais", "الإنجليزية"),
+            ("Français", "Français", "الفرنسية"),
+            ("Close booking sheet", "Fermer la fenêtre de réservation", "إغلاق نافذة الحجز"),
+            ("Close", "Fermer", "إغلاق"),
+            ("A new booking arrived, but the list could not refresh.", "Une nouvelle réservation est arrivée, mais la liste n’a pas pu être actualisée.", "وصل حجز جديد، لكن تعذّر تحديث القائمة."),
+            ("Saving...", "Enregistrement...", "جارٍ الحفظ..."),
+            ("Saving note...", "Enregistrement de la note...", "جارٍ حفظ الملاحظة..."),
+            ("Hiding...", "Masquage...", "جارٍ الإخفاء..."),
+            ("Showing...", "Affichage...", "جارٍ الإظهار..."),
+            ("Removing...", "Suppression...", "جارٍ الحذف..."),
+            ("Saving changes...", "Enregistrement des modifications...", "جارٍ حفظ التغييرات..."),
+            ("Creating service...", "Création du service...", "جارٍ إنشاء الخدمة..."),
+            ("Updating...", "Mise à jour...", "جارٍ التحديث..."),
+            ("Cancelling...", "Annulation...", "جارٍ الإلغاء..."),
+            ("BOOK", "RÉSERVER", "احجز"),
+            ("AM", "AM", "ص"),
+            ("PM", "PM", "م"),
+        ]
+        _missing_locale_phrases = [
+            phrase for phrase in _locale_phrases
+            if (
+                _locale_json.dumps(phrase[0], ensure_ascii=False) + ":"
+            ) not in _i18n_js
+            and ("'" + phrase[0] + "':") not in _i18n_js
+        ]
+        if _missing_locale_phrases:
+            _phrase_anchor = "\n};\n\nconst SORTED_PHRASES ="
+            if _phrase_anchor in _i18n_js:
+                _phrase_lines = "\n".join(
+                    "  "
+                    + _locale_json.dumps(english, ensure_ascii=False)
+                    + ": ["
+                    + _locale_json.dumps(french, ensure_ascii=False)
+                    + ", "
+                    + _locale_json.dumps(arabic, ensure_ascii=False)
+                    + "],"
+                    for english, french, arabic in _missing_locale_phrases
+                )
+                _i18n_js = _i18n_js.replace(
+                    _phrase_anchor,
+                    "\n" + _phrase_lines + _phrase_anchor,
+                    1,
+                )
+                _i18n_path.write_text(_i18n_js, encoding="utf-8")
+            else:
+                _logger.warning("Could not locate the phrase dictionary end for Arabic UI localization.")
+
+    # Keep the customer reservation date/time and duration labels fully localized.
+    if _app_js_path.is_file():
+        _locale_app_js = _app_js_path.read_text(encoding="utf-8")
+        _datetime_old = '\${escapeHtml(formatReadableDate(b.booking_date))} at \${escapeHtml(b.booking_time)}'
+        _datetime_new = "\${escapeHtml(formatReadableDate(b.booking_date))}\${getLocale() === 'ar' ? '، الساعة ' : getLocale() === 'fr' ? ' à ' : ' at '}\${escapeHtml(b.booking_time)}"
+        if _datetime_old in _locale_app_js:
+            _locale_app_js = _locale_app_js.replace(_datetime_old, _datetime_new, 1)
+        elif _datetime_new not in _locale_app_js:
+            _logger.warning("Could not locate the customer reservation date/time text for localization.")
+
+        _duration_old = '\${b.total_duration} min · Total'
+        _duration_new = "\${b.total_duration} \${getLocale() === 'ar' ? 'دقيقة' : 'min'} · Total"
+        if _duration_old in _locale_app_js:
+            _locale_app_js = _locale_app_js.replace(_duration_old, _duration_new, 1)
+        elif _duration_new not in _locale_app_js:
+            _logger.warning("Could not locate the customer reservation duration text for localization.")
+        _app_js_path.write_text(_locale_app_js, encoding="utf-8")
+
     _logger.info("Applied uncached barber bookings, newest-first order visibility, and live dashboard refresh.")
 
 
