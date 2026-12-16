@@ -32,4 +32,4054 @@ _reservation_patch_anchor = (
     + chr(10) + chr(10)
     + "sys.path.insert(0, str(APP_ROOT))"
 )
-_reservation_patch���q�^
+_reservation_patch_replacement = (
+    "patch_barber_login_stability()"
+    + chr(10)
+    + "patch_final_booking_controls_and_algiers()"
+    + chr(10) + chr(10)
+    + "sys.path.insert(0, str(APP_ROOT))"
+)
+if _reservation_patch_anchor in _source:
+    _source = _source.replace(
+        _reservation_patch_anchor, _reservation_patch_replacement, 1
+    )
+elif (
+    "patch_final_booking_controls_and_algiers()"
+    + chr(10) + chr(10)
+    + "sys.path.insert(0, str(APP_ROOT))"
+) not in _source:
+    raise RuntimeError("Could not safely enable persistent reservation controls.")
+
+
+_legacy_fetch_timeout_guard = '''        if fetch_old not in api_js:
+            raise RuntimeError("Could not locate the API fetch request for timeout handling.")'''
+_safe_fetch_timeout_guard = '''        if fetch_old not in api_js and "const controller = new AbortController();" not in api_js:
+            raise RuntimeError("Could not locate the API fetch request for timeout handling.")'''
+if _legacy_fetch_timeout_guard not in _source:
+    raise RuntimeError("Could not safely detect the legacy API timeout patch.")
+_source = _source.replace(_legacy_fetch_timeout_guard, _safe_fetch_timeout_guard, 1)
+
+_legacy_barber_login_guard = '''        if login_count != 1:
+            raise RuntimeError("Could not safely patch the barber login submit handler.")'''
+_safe_barber_login_guard = '''        if login_count != 1 and "const loginForm = document.getElementById('barber-login-form')" not in js:
+            raise RuntimeError("Could not safely patch the barber login submit handler.")'''
+if _legacy_barber_login_guard not in _source:
+    raise RuntimeError("Could not safely detect the legacy barber login patch.")
+_source = _source.replace(_legacy_barber_login_guard, _safe_barber_login_guard, 1)
+
+# Ensure the signed-out client modal renders its login form when the guest
+# header button is tapped. The legacy handler opened an empty modal shell.
+_legacy_guest_login_open = '''    new_open_client = """async function openClientModal() {
+  if (!state.user || state.user.role !== 'client') {
+    state.clientAuthMode = 'login';
+    state.clientAuthError = '';
+  }
+  openModal(els.clientModal);"""'''
+_fixed_guest_login_open = '''    new_open_client = """async function openClientModal() {
+  if (!state.user || state.user.role !== 'client') {
+    state.clientAuthMode = 'login';
+    state.clientAuthError = '';
+  }
+  openModal(els.clientModal);
+  if (!state.user || state.user.role !== 'client') {
+    renderClientModal();
+  }"""'''
+if _legacy_guest_login_open in _source:
+    _source = _source.replace(_legacy_guest_login_open, _fixed_guest_login_open, 1)
+elif _fixed_guest_login_open not in _source:
+    raise RuntimeError("Could not safely patch the guest login modal renderer.")
+
+# Make the guest registration action clearly visible and comfortable to tap
+# on mobile. Keep the existing client-create-account ID and click handler.
+_legacy_guest_create_account = '''        '<div class="client-auth-switch"><span>New to Lumière?</span><button type="button" id="client-create-account">Create Account</button></div>';'''
+_visible_guest_create_account = '''        '<div class="client-auth-switch" style="display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid rgba(212,175,122,.24);color:#a2aab8;font-size:13px;text-align:center;"><span>New to Lumière?</span><button type="button" class="btn btn-primary" id="client-create-account" style="display:flex;width:100%;align-items:center;justify-content:center;min-height:48px;padding:0 20px;white-space:nowrap;font-weight:700;">Create Account</button></div>';'''
+if _legacy_guest_create_account in _source:
+    _source = _source.replace(_legacy_guest_create_account, _visible_guest_create_account, 1)
+elif _visible_guest_create_account not in _source:
+    raise RuntimeError("Could not safely style the client create-account action.")
+
+exec(compile(_source, str(Path(__file__).resolve()), "exec"), globals())
+
+
+def _patch_barber_booking_assets():
+    """Keep the barber order list in sync with the same uncached feed used by alerts."""
+    import logging as _booking_patch_logging
+
+    _logger = _booking_patch_logging.getLogger("barber.booking-ui")
+    _runtime_root = Path("/tmp/lumiere-barber-runtime")
+    _app_js_path = _runtime_root / "static" / "js" / "app.js"
+    _api_js_path = _runtime_root / "static" / "js" / "api.js"
+
+    if _app_js_path.is_file():
+        _js = _app_js_path.read_text(encoding="utf-8")
+        _js = _js.replace(
+            "barberFilter: 'upcoming', // 'all' | 'upcoming' | 'today' | 'cancelled' | 'completed'",
+            "barberFilter: 'all', // Show new and existing bookings by default.",
+            1,
+        )
+        _js = _js.replace(
+            "const todayIso = new Date().toISOString().slice(0, 10);",
+            """const localToday = new Date();
+  const todayIso = [
+    localToday.getFullYear(),
+    String(localToday.getMonth() + 1).padStart(2, '0'),
+    String(localToday.getDate()).padStart(2, '0'),
+  ].join('-');""",
+            1,
+        )
+        _js = _js.replace(
+            "  const filtered = state.barberBookings.filter((b) => {\n"
+            "    if (state.barberFilter === 'today' && !(b.booking_date === todayIso && b.status === 'confirmed')) return false;\n"
+            "    if (state.barberFilter === 'upcoming' && !(b.booking_date >= todayIso && b.status === 'confirmed')) return false;\n"
+            "    if (state.barberFilter === 'cancelled' && !b.status.startsWith('cancelled')) return false;\n"
+            "    if (state.barberFilter === 'completed' && b.status !== 'completed') return false;",
+            """  const orderedBookings = [...state.barberBookings].sort((a, b) => Number(b.id || 0) - Number(a.id || 0));
+  const filtered = orderedBookings.filter((b) => {
+    const bookingDate = String(b.booking_date || '').slice(0, 10);
+    const bookingStatus = String(b.status || '').toLowerCase();
+    if (state.barberFilter === 'today' && !(bookingDate === todayIso && bookingStatus === 'confirmed')) return false;
+    if (state.barberFilter === 'upcoming' && !(bookingDate >= todayIso && bookingStatus === 'confirmed')) return false;
+    if (state.barberFilter === 'cancelled' && !bookingStatus.startsWith('cancelled')) return false;
+    if (state.barberFilter === 'completed' && bookingStatus !== 'completed') return false;""",
+            1,
+        )
+        _listener_marker = "\ninit();"
+        _listener = """
+if (!window.__barberNewBookingUiListener) {
+  window.__barberNewBookingUiListener = true;
+  window.addEventListener('barber-new-bookings', async () => {
+    if (!state.user || state.user.role !== 'barber') return;
+    state.barberTab = 'bookings';
+    state.barberFilter = 'all';
+    try {
+      await refreshBarberData();
+      renderBarberModal();
+      window.dispatchEvent(new Event('barber-dashboard-rendered'));
+    } catch (error) {
+      showToast(error.message || 'A new booking arrived, but the list could not refresh.', true);
+    }
+  });
+}
+
+init();"""
+        if _listener_marker in _js and "barber-new-bookings" not in _js:
+            _js = _js.replace(_listener_marker, "\n" + _listener, 1)
+        _chair_click_old = "onChairClick: () => openBookingSheet(),"
+        _chair_click_new = "onChairClick: () => (typeof window.showQazaWarning === 'function' ? window.showQazaWarning(() => openBookingSheet()) : openBookingSheet()),"
+        if _chair_click_old in _js:
+            _js = _js.replace(_chair_click_old, _chair_click_new, 1)
+        elif _chair_click_new not in _js:
+            _logger.warning("Could not locate the 3D chair booking callback for the haircut notice.")
+        _app_js_path.write_text(_js, encoding="utf-8")
+
+    if _api_js_path.is_file():
+        _api_js = _api_js_path.read_text(encoding="utf-8")
+        _fetch_options = """      credentials: 'same-origin',
+      signal: controller.signal,
+    });"""
+        _fetch_options_fresh = """      credentials: 'same-origin',
+      cache: options.cache || 'no-store',
+      signal: controller.signal,
+    });"""
+        if _fetch_options in _api_js and "cache: options.cache || 'no-store'" not in _api_js:
+            _api_js = _api_js.replace(_fetch_options, _fetch_options_fresh, 1)
+        _api_js_path.write_text(_api_js, encoding="utf-8")
+
+    # Low-end device optimization for the interactive 3D studio.
+    _studio3d_path = _runtime_root / "static" / "js" / "studio3d.js"
+    if _studio3d_path.is_file():
+        _studio = _studio3d_path.read_text(encoding="utf-8")
+
+        _quality_old = """    this.lastChairTapAt = 0;
+
+    this.heroCameraPos = new THREE.Vector3(0.45, 1.95, 4.35);"""
+        _quality_new = """    this.lastChairTapAt = 0;
+
+    // Detect constrained phones without relying on a browser-specific model list.
+    const _deviceMemory = Number(navigator.deviceMemory || 0);
+    const _cpuCores = Number(navigator.hardwareConcurrency || 0);
+    this.isMobile = (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) || window.innerWidth < 760;
+    this.quality = ((_deviceMemory > 0 && _deviceMemory <= 3) || (_cpuCores > 0 && _cpuCores <= 4)) ? 'low' : (this.isMobile ? 'medium' : 'high');
+    this.textureSizeHigh = this.quality === 'low' ? 640 : (this.quality === 'medium' ? 768 : 1024);
+    this.textureSizeLow = this.quality === 'low' ? 320 : (this.quality === 'medium' ? 384 : 512);
+    this.maxPixelRatio = this.quality === 'low' ? 1.0 : (this.quality === 'medium' ? 1.2 : 1.5);
+    this.frameInterval = this.quality === 'low' ? (1000 / 24) : (this.quality === 'medium' ? (1000 / 30) : (1000 / 45));
+    this.animationFrameId = 0;
+    this.lastFrameAt = 0;
+    this.pageVisible = !document.hidden;
+    this._onVisibilityChange = () => {
+      this.pageVisible = !document.hidden;
+      if (!this.pageVisible) {
+        if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
+        this.animationFrameId = 0;
+      } else if (!this.sheetOpen && !this.disposed) {
+        this.lastFrameAt = 0;
+        this.animate();
+      }
+    };
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
+    if (this.quality === 'low') document.documentElement.classList.add('performance-lite');
+    if (this.isMobile) document.documentElement.classList.add('performance-mobile');
+
+    this.heroCameraPos = new THREE.Vector3(0.45, 1.95, 4.35);"""
+        if _quality_old in _studio:
+            _studio = _studio.replace(_quality_old, _quality_new, 1)
+        elif _quality_new not in _studio:
+            raise RuntimeError("Could not safely add device-aware 3D quality settings.")
+
+        _renderer_old = """      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });"""
+        _renderer_new = """      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: this.quality !== 'low',
+        alpha: true,
+        powerPreference: this.quality === 'low' ? 'low-power' : 'default',
+        stencil: false,
+      });"""
+        _renderer_has_native_fallback = (
+            "failIfMajorPerformanceCaveat: false" in _studio
+            and "catch (primaryError)" in _studio
+            and "powerPreference: 'low-power'" in _studio
+        )
+        if _renderer_old in _studio:
+            _studio = _studio.replace(_renderer_old, _renderer_new, 1)
+        elif _renderer_new not in _studio and not _renderer_has_native_fallback:
+            raise RuntimeError("Could not safely tune the WebGL renderer.")
+
+        _pixel_old = """    this.renderer.setSize(width, height);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;"""
+        _pixel_new = """    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.maxPixelRatio));
+    this.renderer.setSize(width, height);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = this.quality === 'low' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;"""
+        if _pixel_old in _studio:
+            _studio = _studio.replace(_pixel_old, _pixel_new, 1)
+        elif _pixel_new not in _studio and "this.currentPixelRatio" not in _studio:
+            raise RuntimeError("Could not safely reduce mobile pixel fill-rate and shadows.")
+
+        _texture_start = _studio.find("  buildMaterialTextures() {")
+        _texture_end = _studio.find("\n  buildLights()", _texture_start)
+        if _texture_start < 0 or _texture_end < 0:
+            raise RuntimeError("Could not locate the 3D texture builder.")
+        _texture_method = _studio[_texture_start:_texture_end]
+        _native_texture_tiers = all(
+            marker in _texture_method
+            for marker in (
+                "const leatherRes = this.isMobile ? 512 : 768;",
+                "const woodRes = this.isMobile ? 384 : 640;",
+                "const detailRes = this.isMobile ? 320 : 512;",
+            )
+        )
+        if "this.textureSizeHigh" not in _texture_method and not _native_texture_tiers:
+            _texture_method = _texture_method.replace(
+                "    const anisotropy = this.renderer.capabilities.getMaxAnisotropy\n      ? Math.min(8, this.renderer.capabilities.getMaxAnisotropy())",
+                "    const _anisotropyLimit = this.quality === 'low' ? 2 : (this.quality === 'medium' ? 4 : 8);\n    const anisotropy = this.renderer.capabilities.getMaxAnisotropy\n      ? Math.min(_anisotropyLimit, this.renderer.capabilities.getMaxAnisotropy())",
+                1,
+            )
+            _texture_method = _texture_method.replace("1024", "this.textureSizeHigh")
+            _texture_method = _texture_method.replace("512", "this.textureSizeLow")
+            if "createLeatherHeightCanvas(this.textureSizeHigh)" not in _texture_method:
+                raise RuntimeError("Could not safely scale procedural texture generation.")
+            _studio = _studio[:_texture_start] + _texture_method + _studio[_texture_end:]
+        elif _native_texture_tiers:
+            _logger.info("Preserving the recovered scene's native mobile texture tiers.")
+
+        _dust_old = """  buildFloatingDust() {
+    const count = 90;"""
+        _dust_new = """  buildFloatingDust() {
+    const count = this.quality === 'low' ? 0 : (this.quality === 'medium' ? 24 : 90);
+    if (count === 0) return;"""
+        if _dust_old in _studio:
+            _studio = _studio.replace(_dust_old, _dust_new, 1)
+        elif _dust_new not in _studio and "const count = this.isMobile ? 18 : 42;" not in _studio:
+            raise RuntimeError("Could not safely reduce the animated dust particle workload.")
+
+        _animate_old = """  animate() {
+    if (this.disposed) return;
+    requestAnimationFrame(() => this.animate());
+
+    const dt = Math.min(this.clock.getDelta(), 0.05);"""
+        _animate_new = """  animate() {
+    if (this.disposed || !this.renderer || !this.pageVisible || this.sheetOpen) return;
+    this.animationFrameId = requestAnimationFrame(() => this.animate());
+    const _frameNow = performance.now();
+    if (this.lastFrameAt && _frameNow - this.lastFrameAt < this.frameInterval) return;
+    this.lastFrameAt = _frameNow;
+
+    const dt = Math.min(this.clock.getDelta(), 0.05);"""
+        if _animate_old in _studio:
+            _studio = _studio.replace(_animate_old, _animate_new, 1)
+        elif _animate_new not in _studio:
+            raise RuntimeError("Could not safely throttle the continuous 3D render loop.")
+
+        _sheet_old = """  setSheetOpen(isOpen) {
+    this.sheetOpen = isOpen;
+    this.updateResponsiveFraming();
+  }"""
+        _sheet_new = """  setSheetOpen(isOpen) {
+    this.sheetOpen = Boolean(isOpen);
+    this.updateResponsiveFraming();
+    if (this.sheetOpen) {
+      if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
+      this.animationFrameId = 0;
+    } else if (this.pageVisible && !this.disposed) {
+      this.lastFrameAt = 0;
+      this.animate();
+    }
+  }"""
+        if _sheet_old in _studio:
+            _studio = _studio.replace(_sheet_old, _sheet_new, 1)
+        elif _sheet_new not in _studio:
+            if "if (isOpen && this.hasCompletedChairSequence" not in _studio or "this.cinematicCameraPos" not in _studio:
+                raise RuntimeError("Could not safely pause the 3D renderer behind the booking sheet.")
+            _sheet_start = _studio.find("  setSheetOpen(isOpen) {")
+            _sheet_end = _studio.find("\\n  bindEvents()", _sheet_start)
+            if _sheet_start < 0 or _sheet_end < 0:
+                raise RuntimeError("Could not locate the cinematic booking-sheet camera state.")
+            _sheet_method = _studio[_sheet_start:_sheet_end]
+            if "if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);" not in _sheet_method:
+                _sheet_method = _sheet_method.replace(
+                    "    this.sheetOpen = isOpen;",
+                    """    this.sheetOpen = Boolean(isOpen);
+    if (this.sheetOpen) {
+      if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
+      this.animationFrameId = 0;
+    }""",
+                    1,
+                )
+            if "this.lastFrameAt = 0;" not in _sheet_method:
+                _sheet_method = _sheet_method.replace(
+                    "    this.updateResponsiveFraming();",
+                    """    this.updateResponsiveFraming();
+    if (!this.sheetOpen && this.pageVisible && !this.disposed && this.renderer) {
+      this.lastFrameAt = 0;
+      this.animate();
+    }""",
+                    1,
+                )
+            _studio = _studio[:_sheet_start] + _sheet_method + _studio[_sheet_end:]
+
+        _dispose_old = """  dispose() {
+    this.disposed = true;
+    window.removeEventListener('resize', this._onResize);"""
+        _dispose_new = """  dispose() {
+    this.disposed = true;
+    if (this.animationFrameId) cancelAnimationFrame(this.animationFrameId);
+    this.animationFrameId = 0;
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    window.removeEventListener('resize', this._onResize);"""
+        if _dispose_old in _studio:
+            _studio = _studio.replace(_dispose_old, _dispose_new, 1)
+        elif _dispose_new not in _studio:
+            raise RuntimeError("Could not safely clean up the 3D animation lifecycle.")
+
+        _studio3d_path.write_text(_studio, encoding="utf-8")
+
+    # Let the booking controls become interactive before downloading/building Three.js.
+    if _app_js_path.is_file():
+        _js = _app_js_path.read_text(encoding="utf-8")
+        _init_mobile_old = """async function init() {
+  initI18n();"""
+        _init_mobile_new = """async function init() {
+  const _perfMemory = Number(navigator.deviceMemory || 0);
+  const _perfCores = Number(navigator.hardwareConcurrency || 0);
+  const _perfMobile = (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) || window.innerWidth < 760;
+  if ((_perfMemory > 0 && _perfMemory <= 3) || (_perfCores > 0 && _perfCores <= 4)) {
+    document.documentElement.classList.add('performance-lite');
+  }
+  if (_perfMobile) document.documentElement.classList.add('performance-mobile');
+  initI18n();"""
+        if _init_mobile_old in _js:
+            _js = _js.replace(_init_mobile_old, _init_mobile_new, 1)
+        elif _init_mobile_new not in _js:
+            raise RuntimeError("Could not safely add the frontend device-tier marker.")
+
+        _old_3d_init = """  try {
+    const { Studio3D } = await import('./studio3d.js');
+    studio3d = new Studio3D(els.canvas, {
+      onChairClick: () => (typeof window.showQazaWarning === 'function' ? window.showQazaWarning(() => openBookingSheet()) : openBookingSheet()),
+      onChairHover: (hovered) => {
+        els.chairCtaBtn.classList.toggle('is-chair-hovered', hovered);
+      },
+    });
+  } catch (error) {
+    console.error('Lumiere 3D scene failed to load; keeping the booking interface available.', error);
+    if (els.canvas) els.canvas.style.display = 'none';
+    document.querySelector('.studio-stage')?.classList.add('studio-stage-fallback');
+  }
+
+  bindGlobalEvents();"""
+        _new_3d_init = """  const _openChairBooking = () => (typeof window.showQazaWarning === 'function' ? window.showQazaWarning(() => openBookingSheet()) : openBookingSheet());
+
+  // The canvas remains tappable while the optional 3D module is being fetched.
+  if (els.canvas) {
+    els.canvas.addEventListener('click', () => {
+      if (!studio3d) _openChairBooking();
+    }, { passive: true });
+  }
+  if (els.chairCtaBtn) {
+    els.chairCtaBtn.removeAttribute('aria-hidden');
+    els.chairCtaBtn.setAttribute('role', 'button');
+    els.chairCtaBtn.tabIndex = 0;
+    els.chairCtaBtn.style.setProperty('pointer-events', 'auto', 'important');
+    els.chairCtaBtn.style.cursor = 'pointer';
+    els.chairCtaBtn.addEventListener('click', _openChairBooking);
+    els.chairCtaBtn.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        _openChairBooking();
+      }
+    });
+  }
+
+  bindGlobalEvents();"""
+        _direct_3d_init = """  studio3d = new Studio3D(els.canvas, {
+    onChairClick: () => (typeof window.showQazaWarning === 'function' ? window.showQazaWarning(() => openBookingSheet()) : openBookingSheet()),
+    onChairHover: (hovered) => {
+      els.chairCtaBtn.classList.toggle('is-chair-hovered', hovered);
+    },
+  });
+
+  bindGlobalEvents();"""
+        if _old_3d_init in _js:
+            _js = _js.replace(_old_3d_init, _new_3d_init, 1)
+        elif _direct_3d_init in _js:
+            _js = _js.replace(_direct_3d_init, _new_3d_init, 1)
+            _js = _js.replace("import { Studio3D } from './studio3d.js';\\n", "", 1)
+        elif _new_3d_init not in _js:
+            raise RuntimeError("Could not safely defer the 3D scene initialization.")
+
+        _after_data_old = """  await Promise.all([refreshSession(), loadServices()]);
+  renderTopBar();
+
+  if (window.location.pathname === '/barber' || window.location.hash === '#barber') {"""
+        _after_data_new = """  await Promise.all([refreshSession(), loadServices()]);
+  renderTopBar();
+
+  const _startStudio3D = async () => {
+    if (studio3d || !els.canvas || document.hidden) return;
+    try {
+      const { Studio3D } = await import('./studio3d.js');
+      if (studio3d || !els.canvas) return;
+      studio3d = new Studio3D(els.canvas, {
+        onChairClick: _openChairBooking,
+        onChairHover: (hovered) => {
+          els.chairCtaBtn.classList.toggle('is-chair-hovered', hovered);
+        },
+      });
+      if (state.sheetOpen) studio3d.setSheetOpen(true);
+    } catch (error) {
+      console.error('Lumiere 3D scene failed to load; keeping the booking interface available.', error);
+      if (els.canvas) els.canvas.style.display = 'none';
+      document.querySelector('.studio-stage')?.classList.add('studio-stage-fallback');
+    }
+  };
+  const _scheduleStudio3D = () => {
+    if (studio3d || document.hidden) return;
+    if (typeof window.requestIdleCallback === 'function') {
+      window.requestIdleCallback(() => _startStudio3D(), { timeout: 1800 });
+    } else {
+      window.setTimeout(_startStudio3D, 350);
+    }
+  };
+  window.setTimeout(_scheduleStudio3D, 180);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !studio3d) _scheduleStudio3D();
+  }, { passive: true });
+
+  if (window.location.pathname === '/barber' || window.location.hash === '#barber') {"""
+        if _after_data_old in _js:
+            _js = _js.replace(_after_data_old, _after_data_new, 1)
+        elif _after_data_new not in _js:
+            raise RuntimeError("Could not safely schedule the deferred 3D import.")
+
+        _app_js_path.write_text(_js, encoding="utf-8")
+
+    # Reduce costly full-screen frosted-glass compositing on constrained phones.
+    _css_path = _runtime_root / "static" / "css" / "styles.css"
+    if _css_path.is_file():
+        _css = _css_path.read_text(encoding="utf-8")
+        _mobile_perf_css = r"""
+/* Adaptive rendering: keep the premium layout but avoid expensive blur layers on weak GPUs. */
+html.performance-mobile .sheet-backdrop,
+html.performance-mobile .modal-overlay {
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+html.performance-lite .brand-mark,
+html.performance-lite .glass-pill-btn,
+html.performance-lite .chair-cta-pill,
+html.performance-lite .chair-cursor-hint,
+html.performance-lite .sheet-backdrop,
+html.performance-lite .booking-sheet,
+html.performance-lite .modal-overlay,
+html.performance-lite .toast,
+html.performance-lite .language-switch,
+html.performance-lite .booking-loading-overlay,
+html.performance-lite .reservations-paused-overlay {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html.performance-lite .booking-sheet {
+  background: rgba(14, 17, 24, .985);
+  will-change: auto !important;
+}
+html.performance-lite .modal-overlay {
+  background: rgba(7, 9, 13, .94);
+}
+html.performance-lite .pulse-dot,
+html.performance-lite .hero-subhint,
+html.performance-lite .cal-day-skeleton {
+  animation: none !important;
+}
+html.performance-lite .brand-mark,
+html.performance-lite .glass-pill-btn,
+html.performance-lite .chair-cta-pill,
+html.performance-lite .language-switch,
+html.performance-lite .toast,
+html.performance-lite .btn-primary {
+  box-shadow: none !important;
+}
+html.performance-lite .service-admin-row,
+html.performance-lite .client-booking-tab,
+html.performance-lite .text-input,
+html.performance-lite .text-area {
+  transition: none !important;
+}
+"""
+        if "Adaptive rendering: keep the premium layout" not in _css:
+            _css += "\n" + _mobile_perf_css
+            _css_path.write_text(_css, encoding="utf-8")
+
+
+    # Complete Arabic/French localization for customer reservations, account and loading UI.
+    # This only extends the existing phrase dictionary; it does not alter booking behavior.
+    _i18n_path = _runtime_root / "static" / "js" / "i18n.js"
+    if _i18n_path.is_file():
+        import json as _locale_json
+        _i18n_js = _i18n_path.read_text(encoding="utf-8")
+        _locale_phrases = [
+            ("My Reservations", "Mes réservations", "حجوزاتي"),
+            ("History", "Historique", "سجل الحجوزات"),
+            ("Loading your reservations...", "Chargement de vos réservations...", "جارٍ تحميل حجوزاتك..."),
+            ("Your bookings", "Vos réservations", "حجوزاتك"),
+            ("You have no active reservations.", "Vous n’avez aucune réservation active.", "ليس لديك حجوزات نشطة."),
+            ("Your completed and cancelled bookings will appear here.", "Vos rendez-vous terminés et annulés apparaîtront ici.", "ستظهر هنا مواعيدك المكتملة والملغاة."),
+            ("You have no barber sessions yet.", "Vous n’avez pas encore de rendez-vous chez le barbier.", "ليس لديك أي مواعيد حلاقة بعد."),
+            ("Confirmed", "Confirmé", "مؤكد"),
+            ("Cancelled by Barber", "Annulé par le barbier", "ألغاه الحلاق"),
+            ("Note from Your Barber", "Note de votre barbier", "ملاحظة من الحلاق"),
+            ("Cancel Booking", "Annuler la réservation", "إلغاء الحجز"),
+            ("Booking cancelled.", "Réservation annulée.", "تم إلغاء الحجز."),
+            ("Enter your phone number", "Saisissez votre numéro de téléphone", "أدخل رقم هاتفك"),
+            ("Please wait...", "Veuillez patienter...", "يرجى الانتظار..."),
+            ("Signing in...", "Connexion...", "جارٍ تسجيل الدخول..."),
+            ("Signing out...", "Déconnexion...", "جارٍ تسجيل الخروج..."),
+            ("Signed out cleanly.", "Déconnexion effectuée.", "تم تسجيل الخروج بنجاح."),
+            ("Creating your profile", "Création de votre profil", "جارٍ إنشاء ملفك الشخصي"),
+            ("Please wait while we securely set up your account.", "Veuillez patienter pendant la création sécurisée de votre compte.", "يرجى الانتظار ريثما نُعدّ حسابك بأمان."),
+            ("Signing you in", "Connexion en cours", "جارٍ تسجيل دخولك"),
+            ("Verifying your details securely.", "Vérification sécurisée de vos informations.", "جارٍ التحقق من بياناتك بأمان."),
+            ("Confirming your reservation", "Confirmation de votre réservation", "جارٍ تأكيد حجزك"),
+            ("Checking the selected time and securing your barber session...", "Vérification de l’horaire choisi et confirmation de votre rendez-vous...", "جارٍ التحقق من الوقت المختار وتأكيد موعدك..."),
+            ("Your luxury barber chair is reserved.", "Votre fauteuil de barbier est réservé.", "تم حجز موعدك لدى الحلاق."),
+            ("You can view status and updates anytime in My Bookings.", "Vous pouvez consulter le statut et les mises à jour à tout moment dans Mes réservations.", "يمكنك الاطلاع على حالة الحجز وتحديثاته في أي وقت من خلال حجوزاتي."),
+            ("Select language", "Choisir la langue", "اختيار اللغة"),
+            ("English", "Anglais", "الإنجليزية"),
+            ("Français", "Français", "الفرنسية"),
+            ("Close booking sheet", "Fermer la fenêtre de réservation", "إغلاق نافذة الحجز"),
+            ("Close", "Fermer", "إغلاق"),
+            ("A new booking arrived, but the list could not refresh.", "Une nouvelle réservation est arrivée, mais la liste n’a pas pu être actualisée.", "وصل حجز جديد، لكن تعذّر تحديث القائمة."),
+            ("Saving...", "Enregistrement...", "جارٍ الحفظ..."),
+            ("Saving note...", "Enregistrement de la note...", "جارٍ حفظ الملاحظة..."),
+            ("Hiding...", "Masquage...", "جارٍ الإخفاء..."),
+            ("Showing...", "Affichage...", "جارٍ الإظهار..."),
+            ("Removing...", "Suppression...", "جارٍ الحذف..."),
+            ("Saving changes...", "Enregistrement des modifications...", "جارٍ حفظ التغييرات..."),
+            ("Creating service...", "Création du service...", "جارٍ إنشاء الخدمة..."),
+            ("Updating...", "Mise à jour...", "جارٍ التحديث..."),
+            ("Cancelling...", "Annulation...", "جارٍ الإلغاء..."),
+            ("BOOK", "RÉSERVER", "احجز"),
+            ("AM", "AM", "ص"),
+            ("PM", "PM", "م"),
+            ("At the salon", "Au salon", "في الصالون"),
+            ("Home visit", "Visite à domicile", "زيارة منزلية"),
+        ]
+        _missing_locale_phrases = [
+            phrase for phrase in _locale_phrases
+            if (
+                _locale_json.dumps(phrase[0], ensure_ascii=False) + ":"
+            ) not in _i18n_js
+            and ("'" + phrase[0] + "':") not in _i18n_js
+        ]
+        if _missing_locale_phrases:
+            _phrase_anchor = "\n};\n\nconst SORTED_PHRASES ="
+            if _phrase_anchor in _i18n_js:
+                _phrase_lines = "\n".join(
+                    "  "
+                    + _locale_json.dumps(english, ensure_ascii=False)
+                    + ": ["
+                    + _locale_json.dumps(french, ensure_ascii=False)
+                    + ", "
+                    + _locale_json.dumps(arabic, ensure_ascii=False)
+                    + "],"
+                    for english, french, arabic in _missing_locale_phrases
+                )
+                _i18n_js = _i18n_js.replace(
+                    _phrase_anchor,
+                    "\n" + _phrase_lines + _phrase_anchor,
+                    1,
+                )
+                _i18n_path.write_text(_i18n_js, encoding="utf-8")
+            else:
+                _logger.warning("Could not locate the phrase dictionary end for Arabic UI localization.")
+
+    # Keep the customer reservation date/time and duration labels fully localized.
+    if _app_js_path.is_file():
+        _locale_app_js = _app_js_path.read_text(encoding="utf-8")
+        _datetime_old = '${escapeHtml(formatReadableDate(b.booking_date))} at ${escapeHtml(b.booking_time)}'
+        _datetime_new = "${escapeHtml(formatReadableDate(b.booking_date))}${getLocale() === 'ar' ? '، الساعة ' : getLocale() === 'fr' ? ' à ' : ' at '}${escapeHtml(b.booking_time)}"
+        if _datetime_old in _locale_app_js:
+            _locale_app_js = _locale_app_js.replace(_datetime_old, _datetime_new, 1)
+        elif _datetime_new not in _locale_app_js:
+            _logger.warning("Could not locate the customer reservation date/time text for localization.")
+
+        _duration_old = '${b.total_duration} min · Total'
+        _duration_new = "${b.total_duration} ${getLocale() === 'ar' ? 'دقيقة' : 'min'} · Total"
+        if _duration_old in _locale_app_js:
+            _locale_app_js = _locale_app_js.replace(_duration_old, _duration_new, 1)
+        elif _duration_new not in _locale_app_js:
+            _logger.warning("Could not locate the customer reservation duration text for localization.")
+        _app_js_path.write_text(_locale_app_js, encoding="utf-8")
+
+    _logger.info("Applied uncached barber bookings, newest-first order visibility, and live dashboard refresh.")
+
+
+
+_patch_barber_booking_assets()
+
+from starlette.responses import Response as _BarberUIResponse
+
+import json as _barber_json
+import logging as _barber_logging
+import os as _barber_os
+import tempfile as _barber_tempfile
+from datetime import datetime as _barber_datetime
+
+from fastapi import HTTPException as _BarberHTTPException, Request as _BarberRequest
+from fastapi.responses import JSONResponse as _BarberJSONResponse
+import db as _barber_push_db
+
+_barber_push_logger = _barber_logging.getLogger("barber.push")
+
+
+def _require_barber_for_push(request: _BarberRequest):
+    authorization = request.headers.get("authorization", "")
+    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    token = token or request.cookies.get("lumiere_token", "")
+    user = _barber_push_db.get_user_by_token(token)
+    if not user:
+        raise _BarberHTTPException(status_code=401, detail="Authentication required.")
+    if user.get("role") != "barber":
+        raise _BarberHTTPException(status_code=403, detail="Barber admin privileges required.")
+    return user
+
+
+def _ensure_barber_push_schema():
+    with _barber_push_db.get_connection() as conn:
+        if _barber_push_db.is_postgres():
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS barber_push_subscriptions (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    endpoint TEXT NOT NULL UNIQUE,
+                    subscription_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+        else:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS barber_push_subscriptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    endpoint TEXT NOT NULL UNIQUE,
+                    subscription_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_barber_push_user
+            ON barber_push_subscriptions (user_id)
+        """)
+
+
+def _barber_vapid_key_pair_matches(public_key, private_key):
+    """Validate that the configured public and private VAPID keys belong together."""
+    try:
+        from cryptography.hazmat.primitives import serialization as _vapid_serialization
+        from cryptography.hazmat.primitives.asymmetric import ec as _vapid_ec
+        from cryptography.hazmat.primitives.serialization import Encoding as _VapidEncoding
+        from cryptography.hazmat.primitives.serialization import PublicFormat as _VapidPublicFormat
+
+        private_object = _vapid_serialization.load_pem_private_key(
+            private_key.encode("utf-8"), password=None
+        )
+        if not isinstance(private_object, _vapid_ec.EllipticCurvePrivateKey):
+            _barber_push_logger.error("VAPID private key is not an EC private key.")
+            return False
+        if not isinstance(private_object.curve, _vapid_ec.SECP256R1):
+            _barber_push_logger.error("VAPID private key is not on the P-256 curve.")
+            return False
+        derived_public = private_object.public_key().public_bytes(
+            _VapidEncoding.X962, _VapidPublicFormat.UncompressedPoint
+        )
+        padded_public = public_key + "=" * ((4 - len(public_key) % 4) % 4)
+        configured_public = base64.urlsafe_b64decode(padded_public.encode("ascii"))
+        matches = derived_public == configured_public
+        if not matches:
+            _barber_push_logger.error("VAPID public and private keys do not form a matching pair.")
+        return matches
+    except Exception:
+        _barber_push_logger.exception("Could not validate the configured VAPID key pair.")
+        return False
+
+
+async def _send_barber_push(payload):
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    private_key = private_key.replace("\\n", "\n")
+    if not public_key or not private_key:
+        _barber_push_logger.error("Push delivery is not configured: missing VAPID environment.")
+        return {"sent": 0, "total": 0, "configured": False}
+    if not _barber_vapid_key_pair_matches(public_key, private_key):
+        return {"sent": 0, "total": 0, "configured": False}
+
+    try:
+        _ensure_barber_push_schema()
+        with _barber_push_db.get_connection() as conn:
+            rows = conn.execute(
+                "SELECT id, subscription_json FROM barber_push_subscriptions ORDER BY id ASC"
+            ).fetchall()
+        subscriptions = [dict(row) for row in rows]
+    except Exception:
+        _barber_push_logger.exception("Could not load barber push subscriptions.")
+        return {"sent": 0, "total": 0, "configured": True}
+
+    if not subscriptions:
+        _barber_push_logger.warning("Barber push is configured but has no saved phone subscriptions.")
+        return {"sent": 0, "total": 0, "configured": True}
+
+    try:
+        from pywebpush import webpush_async, WebPushException
+    except Exception:
+        _barber_push_logger.exception("pywebpush is not available in this deployment.")
+        return {"sent": 0, "total": len(subscriptions), "configured": False}
+
+    private_key_path = None
+    sent = 0
+    try:
+        with _barber_tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".pem", prefix="barber-vapid-", delete=False
+        ) as key_file:
+            key_file.write(private_key)
+            key_file.flush()
+            private_key_path = key_file.name
+        try:
+            _barber_os.chmod(private_key_path, 0o600)
+        except Exception:
+            pass
+
+        for row in subscriptions:
+            try:
+                subscription = _barber_json.loads(row["subscription_json"])
+                await webpush_async(
+                    subscription_info=subscription,
+                    data=_barber_json.dumps(payload, ensure_ascii=False),
+                    vapid_private_key=private_key_path,
+                    vapid_claims={
+                        "sub": _barber_os.environ.get(
+                            "BARBER_PUSH_SUBJECT", "mailto:barber.hacen@barberdz.app"
+                        )
+                    },
+                    ttl=300,
+                    timeout=10,
+                )
+                sent += 1
+            except WebPushException as exc:
+                status = getattr(exc, "status_code", None)
+                if status in (404, 410):
+                    try:
+                        with _barber_push_db.get_connection() as conn:
+                            conn.execute(
+                                "DELETE FROM barber_push_subscriptions WHERE id = ?",
+                                (row["id"],),
+                            )
+                    except Exception:
+                        _barber_push_logger.exception("Could not remove an expired push subscription.")
+                else:
+                    _barber_push_logger.warning("Push provider rejected a notification (status %s).", status)
+            except Exception:
+                _barber_push_logger.exception("Could not deliver a barber push notification.")
+    finally:
+        if private_key_path:
+            try:
+                _barber_os.unlink(private_key_path)
+            except Exception:
+                pass
+
+    _barber_push_logger.info(
+        "Barber push delivery summary: sent=%s total=%s",
+        sent, len(subscriptions),
+    )
+    return {"sent": sent, "total": len(subscriptions), "configured": True}
+
+
+@app.get("/api/barber/push/public-key")
+async def _barber_push_public_key(request: _BarberRequest):
+    _require_barber_for_push(request)
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    if not public_key:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "Background notifications are not configured yet."},
+            status_code=503,
+        )
+    return {"ok": True, "public_key": public_key}
+
+
+@app.get("/api/barber/push/status")
+async def _barber_push_status(request: _BarberRequest):
+    user = _require_barber_for_push(request)
+    _ensure_barber_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) AS c FROM barber_push_subscriptions WHERE user_id = ?",
+            (user["id"],),
+        ).fetchone()["c"]
+    return {
+        "ok": True,
+        "enabled": int(count or 0) > 0,
+        "subscription_count": int(count or 0),
+        "configured": bool(
+            _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+            and _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+        ),
+    }
+
+
+@app.post("/api/barber/push/subscribe")
+async def _barber_push_subscribe(request: _BarberRequest):
+    user = _require_barber_for_push(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    endpoint = str(data.get("endpoint", "")).strip()
+    keys = data.get("keys") if isinstance(data.get("keys"), dict) else {}
+    p256dh = str(keys.get("p256dh", "")).strip()
+    auth = str(keys.get("auth", "")).strip()
+    if not endpoint.startswith("https://") or len(endpoint) > 4096 or not p256dh or not auth:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "The browser returned an invalid push subscription."},
+            status_code=400,
+        )
+
+    subscription = {"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}}
+    serialized = _barber_json.dumps(subscription, separators=(",", ":"))
+    now = _barber_datetime.utcnow().isoformat(timespec="seconds")
+    _ensure_barber_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO barber_push_subscriptions
+                (user_id, endpoint, subscription_json, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (endpoint) DO UPDATE SET
+                user_id = EXCLUDED.user_id,
+                subscription_json = EXCLUDED.subscription_json,
+                updated_at = EXCLUDED.updated_at
+            """,
+            (user["id"], endpoint, serialized, now, now),
+        )
+    return {"ok": True, "subscribed": True}
+
+
+@app.delete("/api/barber/push/subscribe")
+async def _barber_push_unsubscribe(request: _BarberRequest):
+    user = _require_barber_for_push(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    endpoint = str(data.get("endpoint", "")).strip()
+    _ensure_barber_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        if endpoint:
+            conn.execute(
+                "DELETE FROM barber_push_subscriptions WHERE user_id = ? AND endpoint = ?",
+                (user["id"], endpoint),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM barber_push_subscriptions WHERE user_id = ?",
+                (user["id"],),
+            )
+    return {"ok": True, "unsubscribed": True}
+
+
+@app.post("/api/barber/push/test")
+async def _barber_push_test(request: _BarberRequest):
+    _require_barber_for_push(request)
+    result = await _send_barber_push({
+        "title": "Barber Hacen · Background alerts",
+        "body": "Your phone is ready to receive new booking notifications.",
+        "url": "/barber",
+        "tag": "barber-push-test",
+        "vibrate": [250, 120, 250, 120, 550],
+    })
+    if not result["configured"]:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "Push delivery is not configured on the server."},
+            status_code=503,
+        )
+    if result["sent"] < 1:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "No active phone subscription was found. Enable background alerts again."},
+            status_code=409,
+        )
+    return {"ok": True, "sent": result["sent"]}
+
+
+
+
+# Client PWA + reservation reminder push notifications.
+import asyncio as _client_push_asyncio
+import urllib.request as _client_push_urllib
+import urllib.error as _client_push_urllib_error
+from datetime import datetime as _client_push_datetime, timedelta as _client_push_timedelta
+from zoneinfo import ZoneInfo as _client_push_zoneinfo
+
+def _require_client_for_push(request: _BarberRequest):
+    authorization = request.headers.get("authorization", "")
+    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    token = token or request.cookies.get("lumiere_token", "")
+    user = _barber_push_db.get_user_by_token(token)
+    if not user:
+        raise _BarberHTTPException(status_code=401, detail="Please sign in to enable reservation reminders.")
+    if user.get("role") != "client":
+        raise _BarberHTTPException(status_code=403, detail="Client account required.")
+    return user
+
+
+def _ensure_client_push_schema():
+    with _barber_push_db.get_connection() as conn:
+        if _barber_push_db.is_postgres():
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_subscriptions (
+                    id BIGSERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    endpoint TEXT NOT NULL UNIQUE,
+                    subscription_json TEXT NOT NULL,
+                    locale TEXT NOT NULL DEFAULT 'ar',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_reminder_events (
+                    booking_id BIGINT NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+                    reminder_type TEXT NOT NULL,
+                    sent_at TEXT NOT NULL,
+                    PRIMARY KEY (booking_id, reminder_type)
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_confirmation_events (
+                    booking_id BIGINT PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
+                    due_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL,
+                    claimed_at TEXT,
+                    sent_at TEXT
+                )
+            """)
+        else:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_subscriptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    endpoint TEXT NOT NULL UNIQUE,
+                    subscription_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_reminder_events (
+                    booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+                    reminder_type TEXT NOT NULL,
+                    sent_at TEXT NOT NULL,
+                    PRIMARY KEY (booking_id, reminder_type)
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS client_push_confirmation_events (
+                    booking_id INTEGER PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
+                    due_at TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL,
+                    claimed_at TEXT,
+                    sent_at TEXT
+                )
+            """)
+        if _barber_push_db.is_postgres():
+            conn.execute("""
+                ALTER TABLE client_push_subscriptions
+                ADD COLUMN IF NOT EXISTS locale TEXT NOT NULL DEFAULT 'ar'
+            """)
+        else:
+            columns = conn.execute(
+                "PRAGMA table_info(client_push_subscriptions)"
+            ).fetchall()
+            if not any(str(row["name"]) == "locale" for row in columns):
+                conn.execute("""
+                    ALTER TABLE client_push_subscriptions
+                    ADD COLUMN locale TEXT NOT NULL DEFAULT 'ar'
+                """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_client_push_user
+            ON client_push_subscriptions (user_id)
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_client_push_confirmation_due
+            ON client_push_confirmation_events (status, due_at)
+        """)
+
+
+def _client_push_locale(value):
+    locale = str(value or "ar").strip().lower().split("-", 1)[0]
+    return locale if locale in ("ar", "fr", "en") else "ar"
+
+
+def _client_push_appointment_label(booking_date, booking_time, locale):
+    date_label = str(booking_date or "").strip()
+    time_label = str(booking_time or "").strip()
+    if locale == "ar":
+        return date_label + " على الساعة " + time_label
+    if locale == "fr":
+        return "le " + date_label + " à " + time_label
+    return "on " + date_label + " at " + time_label
+
+
+def _client_push_copy(kind, appointment_label, locale):
+    if locale == "ar":
+        if kind == "thank_you":
+            return {
+                "title": "شكراً لحجز موعدك لدى BarberDZ!",
+                "body": "تم تأكيد موعدك " + appointment_label + ". نتطلع إلى رؤيتك."
+            }
+        if kind == "24h":
+            return {
+                "title": "موعدك لدى BarberDZ غداً",
+                "body": "تذكير: موعدك غداً " + appointment_label + "."
+            }
+        return {
+            "title": "موعدك لدى BarberDZ بعد ساعتين",
+            "body": "ننتظرك بعد ساعتين " + appointment_label + "."
+        }
+
+    if locale == "fr":
+        if kind == "thank_you":
+            return {
+                "title": "Merci pour votre réservation !",
+                "body": "Votre rendez-vous est confirmé " + appointment_label + ". Au plaisir de vous accueillir."
+            }
+        if kind == "24h":
+            return {
+                "title": "Votre rendez-vous BarberDZ est demain",
+                "body": "Rappel : votre rendez-vous est prévu " + appointment_label + "."
+            }
+        return {
+            "title": "Votre rendez-vous BarberDZ est dans 2 heures",
+            "body": "Votre barbier vous attend " + appointment_label + "."
+        }
+
+    if kind == "thank_you":
+        return {
+            "title": "Thank you for your booking!",
+            "body": "Your appointment is confirmed " + appointment_label + ". We look forward to seeing you."
+        }
+    if kind == "24h":
+        return {
+            "title": "Your BarberDZ appointment is tomorrow",
+            "body": "A reminder for your appointment " + appointment_label + "."
+        }
+    return {
+        "title": "Your BarberDZ appointment is in 2 hours",
+        "body": "Your barber is expecting you " + appointment_label + "."
+    }
+
+
+def _schedule_client_booking_thank_you(booking):
+    booking_id = booking.get("id") if isinstance(booking, dict) else None
+    booking_status = str(booking.get("status", "")).lower() if isinstance(booking, dict) else ""
+    if not booking_id or booking_status != "confirmed":
+        return False
+
+    _ensure_client_push_schema()
+    now = _client_push_datetime.now(tz=_client_push_zoneinfo("Africa/Algiers"))
+    created_at = now.isoformat(timespec="seconds")
+    due_at = (now + _client_push_timedelta(minutes=1)).isoformat(timespec="seconds")
+    with _barber_push_db.get_connection() as conn:
+        conn.execute("""
+            INSERT INTO client_push_confirmation_events
+                (booking_id, due_at, status, created_at, claimed_at, sent_at)
+            VALUES (?, ?, 'pending', ?, NULL, NULL)
+            ON CONFLICT (booking_id) DO NOTHING
+        """, (booking_id, due_at, created_at))
+    return True
+
+
+@app.get("/api/push/public-key")
+async def _client_push_public_key():
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    if not public_key:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "Reservation reminders are not configured yet."},
+            status_code=503,
+        )
+    return {"ok": True, "public_key": public_key}
+
+
+@app.get("/api/push/status")
+async def _client_push_status(request: _BarberRequest):
+    user = _require_client_for_push(request)
+    _ensure_client_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        count = conn.execute(
+            "SELECT COUNT(*) AS c FROM client_push_subscriptions WHERE user_id = ?",
+            (user["id"],),
+        ).fetchone()["c"]
+    configured = bool(
+        _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+        and _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    )
+    return {
+        "ok": True,
+        "enabled": int(count or 0) > 0,
+        "subscription_count": int(count or 0),
+        "configured": configured,
+    }
+
+
+@app.post("/api/push/subscribe")
+async def _client_push_subscribe(request: _BarberRequest):
+    user = _require_client_for_push(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    endpoint = str(data.get("endpoint", "")).strip()
+    locale = _client_push_locale(data.get("locale", "ar"))
+    keys = data.get("keys") if isinstance(data.get("keys"), dict) else {}
+    p256dh = str(keys.get("p256dh", "")).strip()
+    auth = str(keys.get("auth", "")).strip()
+    if not endpoint.startswith("https://") or len(endpoint) > 4096 or not p256dh or not auth:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "The browser returned an invalid notification subscription."},
+            status_code=400,
+        )
+    if not (
+        _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+        and _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    ):
+        return _BarberJSONResponse(
+            {"ok": False, "error": "Reservation reminders are not configured on the server."},
+            status_code=503,
+        )
+    serialized = _barber_json.dumps(
+        {"endpoint": endpoint, "keys": {"p256dh": p256dh, "auth": auth}},
+        separators=(",", ":"),
+    )
+    now = _barber_datetime.utcnow().isoformat(timespec="seconds")
+    _ensure_client_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        conn.execute("""
+            INSERT INTO client_push_subscriptions
+                (user_id, endpoint, subscription_json, locale, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT (endpoint) DO UPDATE SET
+                user_id = EXCLUDED.user_id,
+                subscription_json = EXCLUDED.subscription_json,
+                locale = EXCLUDED.locale,
+                updated_at = EXCLUDED.updated_at
+        """, (user["id"], endpoint, serialized, locale, now, now))
+    try:
+        with _barber_push_db.get_connection() as conn:
+            pending_rows = conn.execute("""
+                SELECT b.id, b.client_id, b.booking_date, b.booking_time, b.status
+                FROM client_push_confirmation_events e
+                JOIN bookings b ON b.id = e.booking_id
+                WHERE e.status = 'pending' AND b.client_id = ? AND b.status = 'confirmed'
+                ORDER BY e.due_at ASC
+                LIMIT 20
+            """, (user["id"],)).fetchall()
+            pending_bookings = [dict(row) for row in pending_rows]
+        for pending_booking in pending_bookings:
+            await _send_client_booking_thank_you_now(pending_booking)
+    except Exception:
+        _barber_push_logger.exception(
+            "Client push subscription saved, but queued thank-you notifications could not be retried."
+        )
+    return {"ok": True, "subscribed": True}
+
+
+@app.post("/api/push/unsubscribe")
+async def _client_push_unsubscribe(request: _BarberRequest):
+    user = _require_client_for_push(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    endpoint = str(data.get("endpoint", "")).strip()
+    _ensure_client_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        if endpoint:
+            conn.execute(
+                "DELETE FROM client_push_subscriptions WHERE user_id = ? AND endpoint = ?",
+                (user["id"], endpoint),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM client_push_subscriptions WHERE user_id = ?",
+                (user["id"],),
+            )
+    return {"ok": True, "unsubscribed": True}
+
+
+@app.post("/api/push/test")
+async def _client_push_test(request: _BarberRequest):
+    user = _require_client_for_push(request)
+    result = await _send_client_push_to_user(
+        user["id"],
+        {
+            "title": "BarberDZ · Notifications enabled",
+            "body": "Your phone is ready to receive booking confirmations and reminders.",
+            "url": "/",
+            "tag": "barberdz-client-push-test",
+            "event": "push_test",
+        },
+    )
+    if not result["configured"]:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "Push delivery is not configured on the server."},
+            status_code=503,
+        )
+    if result["sent"] < 1:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "No active phone subscription could receive the test notification. Please enable reminders again."},
+            status_code=409,
+        )
+    return {"ok": True, "sent": result["sent"]}
+
+
+def _client_push_parse_appointment(row, tz):
+    booking_date = str(row["booking_date"])
+    booking_time = str(row["booking_time"]).strip()
+    for fmt in ("%Y-%m-%d %H:%M", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return _client_push_datetime.strptime(booking_date + " " + booking_time, fmt).replace(tzinfo=tz)
+        except ValueError:
+            pass
+    for fmt in ("%I:%M %p", "%I:%M%p"):
+        try:
+            return _client_push_datetime.strptime(booking_date + " " + booking_time, "%Y-%m-%d " + fmt).replace(tzinfo=tz)
+        except ValueError:
+            pass
+    try:
+        parsed = _client_push_datetime.fromisoformat(booking_date + "T" + booking_time)
+        return parsed.replace(tzinfo=tz) if parsed.tzinfo is None else parsed.astimezone(tz)
+    except Exception:
+        return None
+
+
+async def _client_push_send_subscription(subscription, payload, private_key_path):
+    try:
+        from pywebpush import webpush_async, WebPushException
+        await webpush_async(
+            subscription_info=subscription,
+            data=_barber_json.dumps(payload, ensure_ascii=False),
+            vapid_private_key=private_key_path,
+            vapid_claims={
+                "sub": _barber_os.environ.get(
+                    "BARBER_PUSH_SUBJECT", "mailto:barber.hacen@barberdz.app"
+                )
+            },
+            ttl=3600,
+            timeout=12,
+        )
+        return True, False
+    except Exception as exc:
+        status = getattr(exc, "status_code", None)
+        if status is not None:
+            _barber_push_logger.warning(
+                "Client push provider rejected a notification (status %s).", status
+            )
+        else:
+            _barber_push_logger.exception("A client reservation push could not be delivered.")
+        return False, status in (404, 410)
+
+
+async def _send_client_push_to_user(user_id, payload):
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    private_key = private_key.replace("\\n", "\n")
+    if not public_key or not private_key:
+        _barber_push_logger.error("Client push delivery is not configured: missing VAPID environment.")
+        return {"configured": False, "sent": 0, "total": 0}
+    if not _barber_vapid_key_pair_matches(public_key, private_key):
+        return {"configured": False, "sent": 0, "total": 0}
+
+    try:
+        _ensure_client_push_schema()
+        with _barber_push_db.get_connection() as conn:
+            rows = conn.execute(
+                "SELECT id, subscription_json FROM client_push_subscriptions WHERE user_id = ? ORDER BY id ASC",
+                (user_id,),
+            ).fetchall()
+        subscriptions = [dict(row) for row in rows]
+    except Exception:
+        _barber_push_logger.exception("Could not load client push subscriptions.")
+        return {"configured": True, "sent": 0, "total": 0}
+
+    if not subscriptions:
+        _barber_push_logger.warning(
+            "Client push is configured but user_id=%s has no saved phone subscriptions.", user_id
+        )
+        return {"configured": True, "sent": 0, "total": 0}
+
+    sent = 0
+    private_key_path = None
+    try:
+        with _barber_tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".pem", prefix="client-vapid-", delete=False
+        ) as key_file:
+            key_file.write(private_key)
+            key_file.flush()
+            private_key_path = key_file.name
+        try:
+            _barber_os.chmod(private_key_path, 0o600)
+        except Exception:
+            pass
+
+        for row in subscriptions:
+            try:
+                subscription = _barber_json.loads(row["subscription_json"])
+            except Exception:
+                _barber_push_logger.warning(
+                    "A client push subscription row could not be parsed (id=%s).", row["id"]
+                )
+                continue
+            ok, is_expired = await _client_push_send_subscription(subscription, payload, private_key_path)
+            if ok:
+                sent += 1
+            if is_expired:
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute("DELETE FROM client_push_subscriptions WHERE id = ?", (row["id"],))
+    except Exception:
+        _barber_push_logger.exception("Client push test delivery failed before completing.")
+    finally:
+        if private_key_path:
+            try:
+                _barber_os.unlink(private_key_path)
+            except Exception:
+                pass
+
+    _barber_push_logger.info(
+        "Client push delivery summary: user_id=%s sent=%s total=%s",
+        user_id, sent, len(subscriptions),
+    )
+    return {"configured": True, "sent": sent, "total": len(subscriptions)}
+
+
+async def _dispatch_client_booking_thank_you(now, private_key_path):
+    _ensure_client_push_schema()
+    now_iso = now.isoformat(timespec="seconds")
+    stale_claim = (now - _client_push_timedelta(minutes=10)).isoformat(timespec="seconds")
+    expiry_cutoff = (now - _client_push_timedelta(hours=24)).isoformat(timespec="seconds")
+
+    with _barber_push_db.get_connection() as conn:
+        conn.execute("""
+            UPDATE client_push_confirmation_events
+            SET status = 'pending', claimed_at = NULL
+            WHERE status = 'sending' AND claimed_at < ?
+        """, (stale_claim,))
+        conn.execute("""
+            UPDATE client_push_confirmation_events
+            SET status = 'expired', claimed_at = NULL
+            WHERE status = 'pending' AND created_at < ?
+        """, (expiry_cutoff,))
+        rows = conn.execute("""
+            SELECT e.booking_id, b.client_id, b.booking_date, b.booking_time, b.status
+            FROM client_push_confirmation_events e
+            JOIN bookings b ON b.id = e.booking_id
+            WHERE e.status = 'pending' AND e.due_at <= ?
+            ORDER BY e.due_at ASC
+            LIMIT 50
+        """, (now_iso,)).fetchall()
+        events = [dict(row) for row in rows]
+
+    delivered_events = 0
+    for event in events:
+        booking_id = event["booking_id"]
+        with _barber_push_db.get_connection() as conn:
+            claim = conn.execute("""
+                UPDATE client_push_confirmation_events
+                SET status = 'sending', claimed_at = ?
+                WHERE booking_id = ? AND status = 'pending'
+            """, (now_iso, booking_id))
+            if getattr(claim, "rowcount", 0) != 1:
+                continue
+
+        if str(event.get("status", "")).lower() != "confirmed":
+            with _barber_push_db.get_connection() as conn:
+                conn.execute("""
+                    UPDATE client_push_confirmation_events
+                    SET status = 'cancelled', claimed_at = NULL
+                    WHERE booking_id = ?
+                """, (booking_id,))
+            continue
+
+        with _barber_push_db.get_connection() as conn:
+            rows = conn.execute("""
+                SELECT id, subscription_json, locale
+                FROM client_push_subscriptions
+                WHERE user_id = ?
+                ORDER BY id ASC
+            """, (event["client_id"],)).fetchall()
+            subscriptions = [dict(row) for row in rows]
+
+        if not subscriptions:
+            # Keep this event available for up to 24 hours in case the client enables notifications shortly after booking.
+            with _barber_push_db.get_connection() as conn:
+                conn.execute("""
+                    UPDATE client_push_confirmation_events
+                    SET status = 'pending', claimed_at = NULL
+                    WHERE booking_id = ?
+                """, (booking_id,))
+            continue
+
+        delivered = 0
+        for sub in subscriptions:
+            try:
+                subscription = _barber_json.loads(sub["subscription_json"])
+            except Exception:
+                continue
+            locale = _client_push_locale(sub.get("locale", "ar"))
+            appointment_label = _client_push_appointment_label(
+                event.get("booking_date"), event.get("booking_time"), locale
+            )
+            copy = _client_push_copy("thank_you", appointment_label, locale)
+            ok, is_expired = await _client_push_send_subscription(
+                subscription,
+                {
+                    "title": copy["title"],
+                    "body": copy["body"],
+                    "url": "/",
+                    "tag": "barberdz-booking-thank-you-" + str(booking_id),
+                    "booking_id": booking_id,
+                    "event": "booking_thank_you",
+                },
+                private_key_path,
+            )
+            if ok:
+                delivered += 1
+            if is_expired:
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute(
+                        "DELETE FROM client_push_subscriptions WHERE id = ?",
+                        (sub["id"],),
+                    )
+
+        final_status = "sent" if delivered else "pending"
+        sent_at = now_iso if delivered else None
+        with _barber_push_db.get_connection() as conn:
+            conn.execute("""
+                UPDATE client_push_confirmation_events
+                SET status = ?, sent_at = ?, claimed_at = NULL
+                WHERE booking_id = ?
+            """, (final_status, sent_at, booking_id))
+        if delivered:
+            delivered_events += 1
+
+    return delivered_events
+
+
+async def _send_client_booking_thank_you_now(booking):
+    if not isinstance(booking, dict) or str(booking.get("status", "")).lower() != "confirmed":
+        return {"sent": 0, "total": 0, "configured": True}
+    booking_id = booking.get("id")
+    client_id = booking.get("client_id")
+    if not booking_id:
+        _barber_push_logger.warning("Immediate thank-you push skipped: booking id missing.")
+        return {"sent": 0, "total": 0, "configured": True}
+
+    _ensure_client_push_schema()
+    if not client_id:
+        with _barber_push_db.get_connection() as conn:
+            saved_booking = conn.execute(
+                "SELECT client_id, booking_date, booking_time, status FROM bookings WHERE id = ?",
+                (booking_id,),
+            ).fetchone()
+        if saved_booking:
+            saved_booking = dict(saved_booking)
+            client_id = saved_booking.get("client_id")
+            booking = dict(booking, **saved_booking)
+    if not client_id:
+        _barber_push_logger.warning("Immediate thank-you push skipped: client id missing for booking_id=%s.", booking_id)
+        return {"sent": 0, "total": 0, "configured": True}
+
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    private_key = private_key.replace("\\n", "\n")
+    if not public_key or not private_key:
+        _barber_push_logger.error("Immediate thank-you push is not configured: missing VAPID environment.")
+        return {"sent": 0, "total": 0, "configured": False}
+    if not _barber_vapid_key_pair_matches(public_key, private_key):
+        return {"sent": 0, "total": 0, "configured": False}
+
+    with _barber_push_db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, subscription_json, locale FROM client_push_subscriptions WHERE user_id = ? ORDER BY id ASC",
+            (client_id,),
+        ).fetchall()
+        subscriptions = [dict(row) for row in rows]
+    if not subscriptions:
+        _barber_push_logger.warning(
+            "Immediate thank-you push has no saved client subscription: booking_id=%s client_id=%s",
+            booking_id, client_id,
+        )
+        return {"sent": 0, "total": 0, "configured": True}
+
+    sent = 0
+    private_key_path = None
+    now_iso = _client_push_datetime.now(
+        tz=_client_push_zoneinfo("Africa/Algiers")
+    ).isoformat(timespec="seconds")
+    try:
+        with _barber_tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".pem", prefix="client-vapid-", delete=False
+        ) as key_file:
+            key_file.write(private_key)
+            key_file.flush()
+            private_key_path = key_file.name
+        try:
+            _barber_os.chmod(private_key_path, 0o600)
+        except Exception:
+            pass
+
+        for row in subscriptions:
+            try:
+                subscription = _barber_json.loads(row["subscription_json"])
+            except Exception:
+                continue
+            locale = _client_push_locale(row.get("locale", "ar"))
+            appointment_label = _client_push_appointment_label(
+                booking.get("booking_date"), booking.get("booking_time"), locale
+            )
+            copy = _client_push_copy("thank_you", appointment_label, locale)
+            ok, is_expired = await _client_push_send_subscription(
+                subscription,
+                {
+                    "title": copy["title"],
+                    "body": copy["body"],
+                    "url": "/",
+                    "tag": "barberdz-booking-thank-you-" + str(booking_id),
+                    "booking_id": booking_id,
+                    "event": "booking_thank_you",
+                },
+                private_key_path,
+            )
+            if ok:
+                sent += 1
+            if is_expired:
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute("DELETE FROM client_push_subscriptions WHERE id = ?", (row["id"],))
+    except Exception:
+        _barber_push_logger.exception("Immediate booking thank-you push failed: booking_id=%s", booking_id)
+    finally:
+        if private_key_path:
+            try:
+                _barber_os.unlink(private_key_path)
+            except Exception:
+                pass
+
+    if sent:
+        with _barber_push_db.get_connection() as conn:
+            conn.execute(
+                "UPDATE client_push_confirmation_events SET status = 'sent', sent_at = ?, claimed_at = NULL WHERE booking_id = ?",
+                (now_iso, booking_id),
+            )
+    _barber_push_logger.info(
+        "Immediate booking thank-you push result: booking_id=%s sent=%s total=%s",
+        booking_id, sent, len(subscriptions),
+    )
+    return {"sent": sent, "total": len(subscriptions), "configured": True}
+
+
+async def _dispatch_client_booking_reminders():
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    if not public_key or not private_key:
+        return {"ok": False, "error": "Push delivery is not configured.", "sent": 0}
+    if not _barber_vapid_key_pair_matches(public_key, private_key):
+        return {"ok": False, "error": "The configured push keys do not match.", "sent": 0}
+    try:
+        from pywebpush import webpush_async, WebPushException
+    except Exception:
+        _barber_push_logger.exception("pywebpush is unavailable for client reservation reminders.")
+        return {"ok": False, "error": "Push delivery dependency is unavailable.", "sent": 0}
+
+    tz = _client_push_zoneinfo("Africa/Algiers")
+    now = _barber_datetime.now(tz=tz)
+    grace_windows = {
+        "24h": _client_push_timedelta(minutes=15),
+        "2h": _client_push_timedelta(minutes=15),
+    }
+    thresholds = {"24h": _client_push_timedelta(hours=24), "2h": _client_push_timedelta(hours=2)}
+    day_start = now.date().isoformat()
+    day_end = (now.date() + _client_push_timedelta(days=2)).isoformat()
+    _ensure_client_push_schema()
+
+    with _barber_push_db.get_connection() as conn:
+        bookings = conn.execute("""
+            SELECT id, client_id, booking_date, booking_time, status
+            FROM bookings
+            WHERE status = ? AND booking_date >= ? AND booking_date <= ?
+            ORDER BY booking_date ASC, booking_time ASC
+        """, ("confirmed", day_start, day_end)).fetchall()
+        booking_rows = [dict(row) for row in bookings]
+
+    private_key = private_key.replace("\\n", "\n")
+    private_key_path = None
+    sent = 0
+    checked = 0
+    skipped = 0
+    expired = 0
+    thank_you_sent = 0
+    try:
+        with _barber_tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".pem", prefix="client-vapid-", delete=False
+        ) as key_file:
+            key_file.write(private_key)
+            key_file.flush()
+            private_key_path = key_file.name
+        try:
+            _barber_os.chmod(private_key_path, 0o600)
+        except Exception:
+            pass
+
+        for booking in booking_rows:
+            appointment = _client_push_parse_appointment(booking, tz)
+            if not appointment or appointment <= now:
+                skipped += 1
+                continue
+            until_appointment = appointment - now
+            reminder_type = None
+            for kind in ("24h", "2h"):
+                elapsed_since_target = thresholds[kind] - until_appointment
+                if _client_push_timedelta(0) <= elapsed_since_target < grace_windows[kind]:
+                    reminder_type = kind
+                    break
+            if not reminder_type:
+                continue
+            checked += 1
+            with _barber_push_db.get_connection() as conn:
+                already = conn.execute("""
+                    SELECT 1 FROM client_push_reminder_events
+                    WHERE booking_id = ? AND reminder_type = ?
+                """, (booking["id"], reminder_type)).fetchone()
+                if already:
+                    continue
+                subs = conn.execute("""
+                    SELECT id, endpoint, subscription_json, locale
+                    FROM client_push_subscriptions
+                    WHERE user_id = ?
+                    ORDER BY id ASC
+                """, (booking["client_id"],)).fetchall()
+                subscriptions = [dict(row) for row in subs]
+
+            if not subscriptions:
+                continue
+
+            appointment_date_label = appointment.strftime("%d/%m/%Y")
+            appointment_time_label = appointment.strftime("%H:%M")
+
+            delivered = 0
+            for sub in subscriptions:
+                try:
+                    subscription = _barber_json.loads(sub["subscription_json"])
+                except Exception:
+                    continue
+                locale = _client_push_locale(sub.get("locale", "ar"))
+                appointment_label = _client_push_appointment_label(
+                    appointment_date_label, appointment_time_label, locale
+                )
+                copy = _client_push_copy(reminder_type, appointment_label, locale)
+                ok, is_expired = await _client_push_send_subscription(
+                    subscription,
+                    {
+                        "title": copy["title"],
+                        "body": copy["body"],
+                        "url": "/",
+                        "tag": "barberdz-booking-" + str(booking["id"]) + "-" + reminder_type,
+                        "booking_id": booking["id"],
+                        "reminder": reminder_type,
+                    },
+                    private_key_path,
+                )
+                if ok:
+                    delivered += 1
+                if is_expired:
+                    expired += 1
+                    with _barber_push_db.get_connection() as conn:
+                        conn.execute(
+                            "DELETE FROM client_push_subscriptions WHERE id = ?",
+                            (sub["id"],),
+                        )
+
+            if delivered:
+                sent += delivered
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute("""
+                        INSERT INTO client_push_reminder_events (booking_id, reminder_type, sent_at)
+                        VALUES (?, ?, ?)
+                        ON CONFLICT (booking_id, reminder_type) DO NOTHING
+                    """, (booking["id"], reminder_type, now.isoformat(timespec="seconds")))
+
+        thank_you_sent = await _dispatch_client_booking_thank_you(now, private_key_path)
+
+    finally:
+        if private_key_path:
+            try:
+                _barber_os.unlink(private_key_path)
+            except Exception:
+                pass
+
+    return {
+        "ok": True,
+        "checked": checked,
+        "sent": sent,
+        "thank_you_sent": thank_you_sent,
+        "skipped": skipped,
+        "expired_subscriptions": expired,
+        "timezone": "Africa/Algiers",
+    }
+
+
+def _verify_github_reminder_run(run_id, bearer_token):
+    if not run_id or not str(run_id).isdigit() or not bearer_token:
+        return False
+    url = "https://api.github.com/repos/YakoubBatouche/BarberDZ/actions/runs/" + str(run_id)
+    request = _client_push_urllib.Request(
+        url,
+        headers={
+            "Accept": "application/vnd.github+json",
+            "Authorization": "Bearer " + bearer_token,
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "BarberDZ-reminder-dispatch",
+        },
+        method="GET",
+    )
+    try:
+        with _client_push_urllib.urlopen(request, timeout=10) as response:
+            if response.status != 200:
+                return False
+            run = _barber_json.loads(response.read().decode("utf-8"))
+    except Exception:
+        _barber_push_logger.warning("Could not verify the GitHub Actions reminder run.", exc_info=True)
+        return False
+    repository = run.get("repository") or {}
+    workflow_path = str(run.get("path", "")).lstrip("/")
+    return bool(
+        repository.get("full_name", "").lower() == "yakoubbatouche/barberdz"
+        and workflow_path == ".github/workflows/barberdz-booking-reminders.yml"
+        and run.get("head_branch") == "main"
+        and run.get("event") in ("push", "schedule", "workflow_dispatch")
+        and run.get("status") == "in_progress"
+    )
+
+
+@app.post("/api/cron/push-reminders")
+async def _client_push_reminder_dispatch(request: _BarberRequest):
+    authorization = request.headers.get("authorization", "")
+    bearer_token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    run_id = str(data.get("run_id", "")).strip()
+    verified = await _client_push_asyncio.to_thread(
+        _verify_github_reminder_run, run_id, bearer_token
+    )
+    if not verified:
+        return _BarberJSONResponse({"ok": False, "error": "Unauthorized reminder scheduler."}, status_code=401)
+    result = await _dispatch_client_booking_reminders()
+    return _BarberJSONResponse(result, status_code=200 if result.get("ok") else 503)
+
+
+@app.get("/service-worker.js")
+async def _client_service_worker():
+    worker = r"""
+self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; }
+  catch (_) { payload = { body: event.data ? event.data.text() : "You have an upcoming appointment." }; }
+  const title = payload.title || "BarberDZ reservation reminder";
+  const options = {
+    body: payload.body || "You have an upcoming appointment.",
+    icon: "/client-icon-192.png?v=black-scissors-2",
+    badge: "/client-icon-192.png?v=black-scissors-2",
+    tag: payload.tag || ("barberdz-" + Date.now()),
+    renotify: false,
+    data: { url: payload.url || "/" }
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin).href;
+  event.waitUntil(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
+    for (const client of windows) {
+      try {
+        if ("navigate" in client && client.url !== target) await client.navigate(target);
+        if ("focus" in client) return client.focus();
+      } catch (_) {}
+    }
+    return self.clients.openWindow(target);
+  }));
+});
+"""
+    return _BarberUIResponse(
+        content=worker,
+        media_type="application/javascript",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Service-Worker-Allowed": "/",
+        },
+    )
+
+
+@app.get("/manifest.webmanifest")
+async def _client_manifest():
+    return _BarberJSONResponse(
+        {
+            "id": "/",
+            "name": "الحلاق حسان",
+            "short_name": "الحلاق حسان",
+            "description": "احجز موعدك لدى الحلاق حسان وتابع حجوزاتك بسهولة.",
+            "start_url": "/?source=installed-app",
+            "scope": "/",
+            "display": "standalone",
+            "orientation": "portrait",
+            "background_color": "#000000",
+            "theme_color": "#000000",
+            "icons": [
+                {"src": "/client-icon-192.png?v=black-scissors-2", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                {"src": "/client-icon-512.png?v=black-scissors-2", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            ],
+        },
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+    )
+
+
+_CLIENT_PWA_ICON_192 = base64.b64decode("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")
+_CLIENT_PWA_ICON_512 = base64.b64decode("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")
+
+
+@app.get("/client-icon-192.png")
+async def _client_pwa_icon_192():
+    return _BarberUIResponse(content=_CLIENT_PWA_ICON_192, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/client-icon-512.png")
+async def _client_pwa_icon_512():
+    return _BarberUIResponse(content=_CLIENT_PWA_ICON_512, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/client-icon.svg")
+async def _client_pwa_icon():
+    svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+      <rect width="512" height="512" fill="#000000"/>
+      <g fill="#FFFFFF" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M250 260 54 70 92 168 266 286Z" stroke="none"/>
+        <path d="M262 260 458 70 420 168 246 286Z" stroke="none"/>
+        <path d="M248 275 C224 299 198 334 174 366" fill="none" stroke-width="30"/>
+        <path d="M264 275 C288 299 314 334 338 366" fill="none" stroke-width="30"/>
+        <circle cx="150" cy="390" r="62"/>
+        <circle cx="150" cy="390" r="44" fill="#000000" stroke="none"/>
+        <circle cx="362" cy="390" r="62"/>
+        <circle cx="362" cy="390" r="44" fill="#000000" stroke="none"/>
+        <circle cx="256" cy="268" r="18"/>
+      </g>
+      <circle cx="256" cy="268" r="6" fill="#000000"/>
+    </svg>"""
+    return _BarberUIResponse(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+_CLIENT_PWA_SCRIPT = r"""
+<style id="barberdz-client-pwa-style">
+.bdz-pwa-backdrop{position:fixed;inset:0;z-index:14000;display:grid;place-items:end center;padding:16px;background:rgba(7,10,13,.64);backdrop-filter:blur(12px);opacity:0;transition:opacity .22s ease}
+.bdz-pwa-backdrop.is-visible{opacity:1}
+.bdz-pwa-card{width:min(100%,440px);padding:24px 22px calc(20px + env(safe-area-inset-bottom));border:1px solid rgba(215,181,122,.28);border-radius:24px;background:linear-gradient(155deg,#20262a,#111518 70%);color:#f6f1e7;box-shadow:0 24px 80px rgba(0,0,0,.45);font-family:inherit;transform:translateY(18px);transition:transform .24s ease}
+.bdz-pwa-backdrop.is-visible .bdz-pwa-card{transform:translateY(0)}
+.bdz-pwa-mark{width:54px;height:54px;display:grid;place-items:center;margin:0 auto 14px;border-radius:17px;background:#101317;border:1px solid rgba(215,181,122,.55);color:#e5c894;font-size:26px;font-weight:800}
+.bdz-pwa-kicker{text-align:center;color:#d7b57a;font-size:10px;font-weight:800;letter-spacing:.19em}
+.bdz-pwa-card h2{margin:9px 0 9px;text-align:center;font-size:24px;line-height:1.18;font-weight:750}
+.bdz-pwa-copy{margin:0 auto 17px;max-width:340px;color:#c1c7c7;text-align:center;font-size:13px;line-height:1.65}
+.bdz-pwa-benefits{display:grid;gap:9px;margin:0 0 20px;padding:13px 14px;border-radius:15px;background:rgba(255,255,255,.045);color:#e2e5e1;font-size:12px}
+.bdz-pwa-benefits span:before{content:"✦";margin-inline-end:9px;color:#d7b57a}
+.bdz-pwa-primary{width:100%;min-height:48px;border:0;border-radius:14px;background:linear-gradient(135deg,#e6c994,#c9a66e);color:#141719;font:inherit;font-size:14px;font-weight:800;cursor:pointer}
+.bdz-pwa-secondary{width:100%;min-height:42px;margin-top:7px;border:0;background:transparent;color:#aeb5b5;font:inherit;font-size:12px;cursor:pointer}
+.bdz-pwa-steps{margin:0 0 18px;padding:13px 15px;border-radius:14px;background:rgba(255,255,255,.05);color:#d9dfdc;font-size:13px;line-height:1.8}
+.bdz-pwa-close{position:absolute;top:13px;inset-inline-end:15px;width:34px;height:34px;border:0;border-radius:50%;background:rgba(255,255,255,.08);color:#e9ece8;font-size:22px;cursor:pointer}
+@media(min-width:700px){.bdz-pwa-backdrop{place-items:center}.bdz-pwa-card{padding-bottom:22px}}
+</style>
+<script id="barberdz-client-pwa-script">
+(() => {
+  if (window.__barberdzClientPwaReady) return;
+  window.__barberdzClientPwaReady = true;
+
+  const DISMISSED = "barberdz_install_dismissed_until";
+  const INSTALLED = "barberdz_pwa_installed";
+  const TOKEN_KEY = "lumiere_auth_token";
+  let deferredInstallPrompt = null;
+  let activeBackdrop = null;
+  let reminderCheckTimer = null;
+  let reminderPromptShownThisLaunch = false;
+  let reminderStatusCheckInFlight = false;
+  let syncedReminderLocale = "";
+  let reminderLocaleSyncInFlight = false;
+
+  const isMobile = () => window.matchMedia("(max-width: 820px)").matches ||
+    /android|iphone|ipad|ipod/i.test(navigator.userAgent) || isIOS();
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const isStandalone = () => Boolean(
+    window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true
+  );
+  const token = () => {
+    try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (_) { return ""; }
+  };
+  const later = (key, days) => {
+    try { localStorage.setItem(key, String(Date.now() + days * 86400000)); } catch (_) {}
+  };
+  const isSnoozed = (key) => {
+    try { return Number(localStorage.getItem(key) || 0) > Date.now(); } catch (_) { return false; }
+  };
+  const language = () => {
+    try {
+      const saved = (localStorage.getItem("lumiere_locale") || "ar").toLowerCase().split("-", 1)[0];
+      return ["ar", "fr", "en"].includes(saved) ? saved : "ar";
+    } catch (_) {
+      return "ar";
+    }
+  };
+  const words = {
+    en: {
+      kicker: "YOUR BARBER, ONE TAP AWAY",
+      reminderKicker: "BARBERDZ REMINDERS",
+      installTitle: "Add the barber app to your phone.",
+      installCopy: "Add the barber app to your phone for faster bookings, easy access and appointment reminders.",
+      benefits: ["Quick access from your home screen", "A clean, full-screen app experience", "Appointment reminders when you enable them"],
+      install: "Add the barber app", later: "Maybe later", stepsTitle: "Add the barber app to your Home Screen",
+      iosSteps: "1. Tap the Share button in your browser (Safari: the Share icon; Chrome: ⋯).\\n2. Find and tap “Add to Home Screen”.\\n3. Tap “Add” to confirm.",
+      androidSteps: "1. Open your browser menu (⋮).\\n2. Tap “Install app” or “Add to Home screen”.\\n3. Confirm the installation.",
+      enableTitle: "Never miss your barber appointment.",
+      enableCopy: "Allow BarberDZ to send two useful reminders: one day before and two hours before your reservation.",
+      iosInstallCopy: "To enable notifications on iPhone, add BarberDZ to your Home Screen first, then open it from its new icon.",
+      iosInstallAction: "Show iPhone installation steps",
+      enable: "Enable reservation reminders", notNow: "Not now", enabled: "Reservation reminders are enabled.",
+      denied: "Notifications are blocked. In Chrome, open ⋮ → Settings → Site settings → Notifications → BarberDZ → Allow, then return and reload.",
+      deniedIos: "Notifications are blocked. On your iPhone, open Settings → Notifications → الحلاق حسان and turn on Allow Notifications, then reopen the app.",
+      failed: "We could not enable reminders right now. Please try again."
+    },
+    fr: {
+      kicker: "VOTRE BARBIER, À UN CLIC",
+      reminderKicker: "RAPPELS BARBERDZ",
+      installTitle: "Ajoutez l’application du barbier à votre téléphone.",
+      installCopy: "Ajoutez l’application du barbier à votre téléphone pour réserver plus vite et retrouver facilement vos rendez-vous.",
+      benefits: ["Accès rapide depuis l’écran d’accueil", "Une expérience plein écran", "Rappels de rendez-vous après activation"],
+      install: "Ajouter l’application", later: "Plus tard", stepsTitle: "Ajouter l’application du barbier à l’écran d’accueil",
+      iosSteps: "1. Touchez le bouton Partager du navigateur (Safari : icône de partage ; Chrome : ⋯).\\n2. Choisissez « Sur l’écran d’accueil ».\\n3. Touchez « Ajouter » pour confirmer.",
+      androidSteps: "1. Ouvrez le menu du navigateur (⋮).\\n2. Choisissez « Installer l’application » ou « Ajouter à l’écran d’accueil ».\\n3. Confirmez l’installation.",
+      enableTitle: "Ne manquez plus votre rendez-vous.",
+      enableCopy: "Autorisez deux rappels utiles : la veille et deux heures avant votre réservation.",
+      iosInstallCopy: "Pour activer les notifications sur iPhone, ajoutez d’abord BarberDZ à votre écran d’accueil, puis ouvrez l’application depuis sa nouvelle icône.",
+      iosInstallAction: "Afficher les étapes d’installation iPhone",
+      enable: "Activer les rappels", notNow: "Plus tard", enabled: "Les rappels sont activés.",
+      denied: "Les notifications sont bloquées. Dans Chrome, ouvrez ⋮ → Paramètres → Paramètres des sites → Notifications → BarberDZ → Autoriser, puis revenez et actualisez.",
+      deniedIos: "Les notifications sont bloquées. Sur votre iPhone, ouvrez Réglages → Notifications → الحلاق حسان et activez Autoriser les notifications, puis rouvrez l’application.",
+      failed: "Impossible d’activer les rappels pour le moment. Réessayez."
+    },
+    ar: {
+      kicker: "حلاقك على بُعد لمسة واحدة",
+      reminderKicker: "تذكيرات BARBERDZ",
+      installTitle: "اضف تطبيق الحلاق الى هاتفك",
+      installCopy: "أضف تطبيق الحلاق حسان إلى الشاشة الرئيسية لتسهيل الحجز والوصول إلى مواعيدك.",
+      benefits: ["وصول سريع من الشاشة الرئيسية", "تجربة استخدام بملء الشاشة", "تذكيرات بالمواعيد بعد تفعيلها"],
+      install: "إضافة التطبيق", later: "لاحقاً", stepsTitle: "إضافة تطبيق الحلاق إلى الشاشة الرئيسية",
+      iosSteps: "1. اضغط على زر المشاركة في المتصفح (في Safari رمز المشاركة، وفي Chrome زر ⋯).\\n2. ابحث عن «إضافة إلى الشاشة الرئيسية» واضغط عليه.\\n3. اضغط «إضافة» للتأكيد.",
+      androidSteps: "1. افتح قائمة المتصفح (⋮).\\n2. اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».\\n3. أكّد التثبيت.",
+      enableTitle: "لا تفوّت موعدك مع الحلاق.",
+      enableCopy: "فعّل تذكيرين: قبل الموعد بيوم وقبل ساعتين.",
+      iosInstallCopy: "لتفعيل الإشعارات على iPhone، أضف BarberDZ أولاً إلى الشاشة الرئيسية، ثم افتحه من الأيقونة الجديدة.",
+      iosInstallAction: "عرض خطوات التثبيت على iPhone",
+      enable: "تفعيل تذكيرات المواعيد", notNow: "ليس الآن", enabled: "تم تفعيل تذكيرات المواعيد.",
+      denied: "الإشعارات محظورة. افتح Chrome ثم ⋮ ← الإعدادات ← إعدادات المواقع ← الإشعارات ← BarberDZ ← السماح، ثم ارجع وحدّث الصفحة.",
+      deniedIos: "الإشعارات محظورة. على iPhone افتح الإعدادات ← الإشعارات ← الحلاق حسان، ثم فعّل السماح بالإشعارات وأعد فتح التطبيق.",
+      failed: "تعذر تفعيل التذكيرات الآن. حاول مرة أخرى."
+    }
+  };
+  const t = () => words[language()] || words.ar;
+
+  function closeModal() {
+    if (!activeBackdrop) return;
+    const old = activeBackdrop;
+    activeBackdrop = null;
+    old.classList.remove("is-visible");
+    window.setTimeout(() => old.remove(), 220);
+  }
+
+  function modal(content) {
+    closeModal();
+    const backdrop = document.createElement("div");
+    backdrop.className = "bdz-pwa-backdrop";
+    backdrop.innerHTML = '<section class="bdz-pwa-card" role="dialog" aria-modal="true"></section>';
+    const card = backdrop.querySelector(".bdz-pwa-card");
+    card.lang = language();
+    card.dir = language() === "ar" ? "rtl" : "ltr";
+    card.innerHTML = content;
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) closeModal();
+    });
+    document.body.appendChild(backdrop);
+    activeBackdrop = backdrop;
+    requestAnimationFrame(() => backdrop.classList.add("is-visible"));
+    return card;
+  }
+
+  function showInstall() {
+    if (!isMobile() || isStandalone() || location.pathname.startsWith("/barber") ||
+        isSnoozed(DISMISSED) || activeBackdrop) return;
+    if (localStorage.getItem(INSTALLED) === "1") return;
+    const copy = t();
+    const card = modal(
+      '<button class="bdz-pwa-close" type="button" aria-label="Close">×</button>' +
+      '<div class="bdz-pwa-mark">B</div><div class="bdz-pwa-kicker">' + copy.kicker + '</div>' +
+      '<h2>' + copy.installTitle + '</h2><p class="bdz-pwa-copy">' + copy.installCopy + '</p>' +
+      '<div class="bdz-pwa-benefits">' + copy.benefits.map((item) => '<span>' + item + '</span>').join("") + '</div>' +
+      '<button class="bdz-pwa-primary" data-install type="button">' + copy.install + '</button>' +
+      '<button class="bdz-pwa-secondary" data-later type="button">' + copy.later + '</button>'
+    );
+    card.querySelector(".bdz-pwa-close").addEventListener("click", () => {
+      later(DISMISSED, 30); closeModal();
+    });
+    card.querySelector("[data-later]").addEventListener("click", () => {
+      later(DISMISSED, 30); closeModal();
+    });
+    card.querySelector("[data-install]").addEventListener("click", async () => {
+      const installEvent = deferredInstallPrompt;
+      if (installEvent) {
+        deferredInstallPrompt = null;
+        try {
+          await installEvent.prompt();
+          const choice = await installEvent.userChoice;
+          if (choice && choice.outcome === "accepted") {
+            try { localStorage.setItem(INSTALLED, "1"); } catch (_) {}
+            closeModal();
+            return;
+          }
+        } catch (_) {}
+      }
+
+      // iOS does not expose an API to open the browser's Add to Home Screen menu.
+      // Show browser-specific instructions instead of opening the generic share sheet.
+      const steps = isIOS() ? copy.iosSteps : copy.androidSteps;
+      card.querySelector(".bdz-pwa-copy").textContent = copy.stepsTitle;
+      card.querySelector(".bdz-pwa-benefits").innerHTML =
+        '<div class="bdz-pwa-steps">' + steps.replace(/\\n/g, "<br>") + '</div>';
+      card.querySelector("[data-install]").textContent = copy.later;
+      card.querySelector("[data-install]").onclick = () => { later(DISMISSED, 30); closeModal(); };
+    });
+  }
+
+  function base64UrlToBytes(value) {
+    const padding = "=".repeat((4 - value.length % 4) % 4);
+    const base64 = (value + padding).replace(/-/g, "+").replace(/_/g, "/");
+    const raw = atob(base64);
+    const bytes = new Uint8Array(raw.length);
+    for (let index = 0; index < raw.length; index += 1) bytes[index] = raw.charCodeAt(index);
+    return bytes;
+  }
+
+  async function api(path, options) {
+    const response = await fetch(path, Object.assign({
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: Object.assign({ "Accept": "application/json" },
+        token() ? { "Authorization": "Bearer " + token() } : {})
+    }, options || {}));
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.ok === false) throw new Error(data.detail || data.error || "Request failed");
+    return data;
+  }
+
+  function hasCurrentApplicationServerKey(subscription, expectedKey) {
+    const currentKey = subscription && subscription.options
+      ? subscription.options.applicationServerKey
+      : null;
+    if (!currentKey) return false;
+    const currentBytes = new Uint8Array(currentKey);
+    return currentBytes.length === expectedKey.length &&
+      currentBytes.every((value, index) => value === expectedKey[index]);
+  }
+
+  async function subscribeToReminders() {
+    if (!token()) throw new Error("Sign in to your client account first.");
+    if (!("Notification" in window) || !("serviceWorker" in navigator) ||
+        !("PushManager" in window)) throw new Error(t().failed);
+    const permissionPromise = Notification.permission === "default"
+      ? Notification.requestPermission()
+      : Promise.resolve(Notification.permission);
+    const permission = await permissionPromise;
+    if (permission !== "granted") throw new Error(permission === "denied" ? t().denied : t().failed);
+
+    await navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
+    const reg = await navigator.serviceWorker.ready;
+    const keyData = await api("/api/push/public-key");
+    const expectedKey = base64UrlToBytes(keyData.public_key);
+    let subscription = await reg.pushManager.getSubscription();
+    if (subscription && !hasCurrentApplicationServerKey(subscription, expectedKey)) {
+      await subscription.unsubscribe();
+      subscription = null;
+    }
+    if (!subscription) {
+      subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: expectedKey
+      });
+    }
+    await api("/api/push/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({}, subscription.toJSON(), { locale: language() }))
+    });
+    const testResult = await api("/api/push/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}"
+    });
+    if (!testResult.sent) throw new Error("The phone subscription did not accept a test notification.");
+    syncedReminderLocale = language();
+    return true;
+  }
+
+  async function syncReminderLocale() {
+    const locale = language();
+    if (syncedReminderLocale === locale || reminderLocaleSyncInFlight || !token() ||
+        !("serviceWorker" in navigator) || !("PushManager" in window)) return;
+    reminderLocaleSyncInFlight = true;
+    try {
+      await navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
+      const reg = await navigator.serviceWorker.ready;
+      const keyData = await api("/api/push/public-key");
+      const expectedKey = base64UrlToBytes(keyData.public_key);
+      let subscription = await reg.pushManager.getSubscription();
+      if (!subscription || !hasCurrentApplicationServerKey(subscription, expectedKey)) {
+        await subscribeToReminders();
+        return;
+      }
+      await api("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(Object.assign({}, subscription.toJSON(), { locale }))
+      });
+      syncedReminderLocale = locale;
+    } catch (_) {
+      // A future app visit or locale change will retry the sync.
+    } finally {
+      reminderLocaleSyncInFlight = false;
+    }
+  }
+
+  function showReminderOptIn() {
+    const iosInstallRequired = isIOS() && !isStandalone();
+    const blocked = !iosInstallRequired && "Notification" in window &&
+      Notification.permission === "denied";
+    if (!isMobile() || !token() || activeBackdrop) return;
+    if (!iosInstallRequired && (!("Notification" in window) ||
+        !("serviceWorker" in navigator) || !("PushManager" in window))) return;
+
+    const copy = t();
+    const description = iosInstallRequired
+      ? copy.iosInstallCopy
+      : (blocked ? (isIOS() ? copy.deniedIos : copy.denied) : copy.enableCopy);
+    const action = iosInstallRequired
+      ? '<button class="bdz-pwa-primary" data-ios-install-guide type="button">' + copy.iosInstallAction + '</button>'
+      : (blocked ? '' : '<button class="bdz-pwa-primary" data-enable type="button">' + copy.enable + '</button>');
+    const card = modal(
+      '<div class="bdz-pwa-mark">🔔</div><div class="bdz-pwa-kicker">' + copy.reminderKicker + '</div>' +
+      '<h2>' + copy.enableTitle + '</h2><p class="bdz-pwa-copy">' + description + '</p>' +
+      action +
+      '<button class="bdz-pwa-secondary" data-later type="button">' + copy.notNow + '</button>'
+    );
+
+    card.querySelector("[data-later]").addEventListener("click", closeModal);
+
+    const installGuideButton = card.querySelector("[data-ios-install-guide]");
+    if (installGuideButton) installGuideButton.addEventListener("click", () => {
+      const copySteps = copy.iosSteps.replace(/\\\\n/g, "<br>");
+      const copyNode = card.querySelector(".bdz-pwa-copy");
+      copyNode.textContent = copy.stepsTitle;
+      const steps = document.createElement("div");
+      steps.className = "bdz-pwa-steps";
+      steps.innerHTML = copySteps;
+      copyNode.after(steps);
+      installGuideButton.remove();
+    });
+
+    const enableButton = card.querySelector("[data-enable]");
+    if (enableButton) enableButton.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      button.textContent = "...";
+      try {
+        await subscribeToReminders();
+        closeModal();
+        showToast(copy.enabled);
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = copy.enable;
+        showToast(error && error.message ? error.message : copy.failed);
+      }
+    });
+  }
+
+  function showToast(message) {
+    const node = document.createElement("div");
+    node.textContent = message;
+    node.lang = language();
+    node.dir = language() === "ar" ? "rtl" : "ltr";
+    node.style.cssText = "position:fixed;z-index:14010;left:16px;right:16px;bottom:calc(20px + env(safe-area-inset-bottom));max-width:420px;margin:auto;padding:13px 16px;border-radius:13px;background:#20262a;color:#f6f1e7;border:1px solid rgba(215,181,122,.35);box-shadow:0 12px 40px rgba(0,0,0,.32);font-size:13px;line-height:1.5;text-align:center";
+    document.body.appendChild(node);
+    window.setTimeout(() => node.remove(), 3600);
+  }
+
+  async function checkReminderSetup() {
+    if (!isMobile() || !token() || activeBackdrop ||
+        reminderPromptShownThisLaunch || reminderStatusCheckInFlight) return;
+
+    // iOS web push is available only to a Home Screen web app. In Safari/other
+    // browser tabs, show the Home Screen installation steps instead of calling
+    // Notification.requestPermission(), which cannot grant iOS web push there.
+    const iosInstallRequired = isIOS() && !isStandalone();
+    if (iosInstallRequired) {
+      reminderPromptShownThisLaunch = true;
+      showReminderOptIn();
+      return;
+    }
+
+    if (!("Notification" in window) || !("serviceWorker" in navigator) ||
+        !("PushManager" in window)) return;
+
+    if (Notification.permission !== "granted") {
+      reminderPromptShownThisLaunch = true;
+      showReminderOptIn();
+      return;
+    }
+
+    reminderStatusCheckInFlight = true;
+    try {
+      const status = await api("/api/push/status");
+      if (status.enabled) {
+        await syncReminderLocale();
+        return;
+      }
+      if (Notification.permission === "granted") {
+        try {
+          await subscribeToReminders();
+          showToast(t().enabled);
+          return;
+        } catch (error) {
+          showToast(error && error.message ? error.message : t().failed);
+        }
+      }
+      reminderPromptShownThisLaunch = true;
+      showReminderOptIn();
+    } catch (_) {
+      // The next app entry or auth event will retry the account/subscription check.
+    } finally {
+      reminderStatusCheckInFlight = false;
+    }
+  }
+
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredInstallPrompt = event;
+  });
+  window.addEventListener("appinstalled", () => {
+    try { localStorage.setItem(INSTALLED, "1"); } catch (_) {}
+    closeModal();
+  });
+  window.addEventListener("focus", checkReminderSetup);
+  window.addEventListener("pageshow", checkReminderSetup);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      reminderPromptShownThisLaunch = false;
+      return;
+    }
+    if (document.visibilityState === "visible") checkReminderSetup();
+  });
+  window.addEventListener("barber-auth-changed", () => {
+    checkReminderSetup();
+  });
+  window.addEventListener("lumiere:localechange", () => {
+    syncedReminderLocale = "";
+    syncReminderLocale();
+  });
+  window.addEventListener("storage", (event) => {
+    if (event.key === TOKEN_KEY) checkReminderSetup();
+    if (event.key === "lumiere_locale") {
+      syncedReminderLocale = "";
+      syncReminderLocale();
+    }
+  });
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/service-worker.js", { scope: "/" }).catch(() => {});
+  }
+  if (isMobile() && !location.pathname.startsWith("/barber")) {
+    if (!isStandalone()) {
+      window.setTimeout(showInstall, 850);
+      window.setTimeout(checkReminderSetup, 1500);
+    } else {
+      checkReminderSetup();
+    }
+    let attempts = 0;
+    reminderCheckTimer = window.setInterval(() => {
+      attempts += 1;
+      checkReminderSetup();
+      if (attempts >= 30) window.clearInterval(reminderCheckTimer);
+    }, 2000);
+  }
+})();
+</script>
+"""
+
+
+
+
+_BARBER_PUSH_SERVICE_WORKER = r"""
+const BARBER_HOME = "/barber";
+
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try {
+    payload = event.data ? event.data.json() : {};
+  } catch (_) {
+    payload = { body: event.data ? event.data.text() : "A new appointment was booked." };
+  }
+
+  const title = payload.title || "New booking · Barber Hacen";
+  const options = {
+    body: payload.body || "A new appointment has just been booked.",
+    icon: "/barber-icon.svg",
+    badge: "/barber-icon.svg",
+    tag: payload.tag || ("barber-booking-" + Date.now()),
+    renotify: true,
+    requireInteraction: true,
+    silent: false,
+    vibrate: Array.isArray(payload.vibrate) ? payload.vibrate : [250, 120, 250, 120, 550],
+    data: { url: payload.url || BARBER_HOME }
+  };
+
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(
+    (event.notification.data && event.notification.data.url) || BARBER_HOME,
+    self.location.origin
+  ).href;
+
+  event.waitUntil(
+    clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
+      for (const client of windows) {
+        if ("focus" in client) {
+          try {
+            if ("navigate" in client && client.url !== target) await client.navigate(target);
+            return client.focus();
+          } catch (_) {}
+        }
+      }
+      return clients.openWindow(target);
+    })
+  );
+});
+"""
+
+
+@app.get("/barber-sw.js")
+async def _barber_service_worker():
+    return _BarberUIResponse(
+        content=_BARBER_PUSH_SERVICE_WORKER,
+        media_type="application/javascript",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Service-Worker-Allowed": "/",
+        },
+    )
+
+
+@app.get("/barber-manifest.webmanifest")
+async def _barber_manifest():
+    return _BarberJSONResponse({
+        "id": "/barber",
+        "name": "Barber Hacen · Barber Dashboard",
+        "short_name": "Barber Hacen",
+        "description": "Barber Hacen booking and appointment dashboard.",
+        "start_url": "/barber?source=installed-app",
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#0b0d12",
+        "theme_color": "#0b0d12",
+        "icons": [
+            {"src": "/barber-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}
+        ],
+    })
+
+
+@app.get("/barber-icon.svg")
+async def _barber_icon():
+    svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+      <rect width="512" height="512" rx="112" fill="#0b0d12"/>
+      <rect x="22" y="22" width="468" height="468" rx="96" fill="none" stroke="#d4af7a" stroke-width="12"/>
+      <path d="M128 364V148h52l76 112 76-112h52v216h-52V229l-76 111-76-111v135z" fill="#f0d5ad"/>
+      <circle cx="256" cy="412" r="12" fill="#d4af7a"/>
+    </svg>"""
+    return _BarberUIResponse(content=svg, media_type="image/svg+xml", headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def _barber_send_booking_push_middleware(request: _BarberRequest, call_next):
+    response = await call_next(request)
+    if request.method != "POST" or request.url.path != "/api/bookings" or response.status_code != 201:
+        return response
+
+    body = getattr(response, "body", None)
+    if body is None:
+        chunks = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk if isinstance(chunk, bytes) else chunk.encode("utf-8"))
+        body = b"".join(chunks)
+
+    try:
+        result = _barber_json.loads(body.decode("utf-8"))
+        booking = result.get("booking") if result.get("ok") else None
+        if booking:
+            booking_date = str(booking.get("booking_date", ""))
+            booking_time = str(booking.get("booking_time", ""))
+            ref = str(booking.get("ref_code", booking.get("id", "")))
+            await _send_barber_push({
+                "title": "New booking · Barber Hacen",
+                "body": "A new appointment was booked for " + booking_date + " at " + booking_time + ".",
+                "url": "/barber",
+                "tag": "barber-booking-" + ref,
+                "vibrate": [300, 120, 300, 120, 650],
+            })
+    except Exception:
+        _barber_push_logger.exception("A new booking was saved, but its push notification could not be sent.")
+
+    headers = {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower() not in {"content-length", "content-encoding", "transfer-encoding"}
+    }
+    return _BarberUIResponse(
+        content=body,
+        status_code=response.status_code,
+        headers=headers,
+        background=getattr(response, "background", None),
+        media_type=response.media_type,
+    )
+
+
+
+_BARBER_PUSH_STYLE = r"""
+<style id="barber-background-push-style">
+#barber-push-toggle {
+  display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;gap:7px;
+  min-height:40px;margin-inline-start:7px;padding:0 13px;border:1px solid rgba(111,176,222,.46);
+  border-radius:999px;background:rgba(70,137,189,.12);color:#c7e6ff;font:inherit;
+  font-size:.74rem;font-weight:700;line-height:1.2;white-space:nowrap;cursor:pointer;
+  transition:background .18s ease,border-color .18s ease,transform .18s ease;
+}
+#barber-push-toggle:hover{border-color:rgba(161,211,248,.8);background:rgba(70,137,189,.2);transform:translateY(-1px)}
+#barber-push-toggle.is-enabled{border-color:rgba(111,203,157,.5);background:rgba(60,150,103,.14);color:#a9edc6}
+#barber-push-toggle:disabled{opacity:.58;cursor:wait;transform:none}
+#barber-push-toggle:focus-visible{outline:2px solid #a1d3f8;outline-offset:3px}
+#barber-push-toggle .barber-push-icon{font-size:15px}
+@media(max-width:520px){#barber-push-toggle{min-height:36px;gap:5px;margin-inline-start:2px;padding:0 8px;font-size:.64rem}}
+</style>
+"""
+
+
+_BARBER_PUSH_SCRIPT = r"""
+
+<script id="barber-background-push-script">
+(() => {
+  if (window.__barberBackgroundPushInstalled) return;
+  window.__barberBackgroundPushInstalled = true;
+
+  const TOKEN_KEY = "lumiere_auth_token";
+  const PUSH_OPT_OUT_KEY = "barber_push_opt_out";
+  let autoEnableAttempted = false;
+  const copy = {
+    ar: {
+      enable: "تفعيل تنبيهات الهاتف",
+      enabled: "تنبيهات الهاتف مفعّلة",
+      working: "جارٍ التفعيل...",
+      disable: "إيقاف تنبيهات الهاتف",
+      denied: "اسمح بالإشعارات من إعدادات Chrome",
+      unsupported: "الإشعارات غير مدعومة في هذا المتصفح",
+      success: "تم تفعيل إشعارات الهاتف. أرسلنا إشعار اختبار.",
+      disabled: "تم إيقاف تنبيهات الهاتف.",
+      failed: "تعذّر التفعيل. تحقق من إذن الإشعارات ثم أعد المحاولة."
+    },
+    fr: {
+      enable: "Activer les alertes mobiles",
+      enabled: "Alertes mobiles actives",
+      working: "Activation...",
+      disable: "Désactiver les alertes",
+      denied: "Autorisez les notifications dans Chrome",
+      unsupported: "Notifications non prises en charge",
+      success: "Alertes mobiles activées. Notification de test envoyée.",
+      disabled: "Alertes mobiles désactivées.",
+      failed: "Activation impossible. Vérifiez les autorisations Chrome."
+    },
+    en: {
+      enable: "Enable phone alerts",
+      enabled: "Phone alerts enabled",
+      working: "Enabling...",
+      disable: "Disable phone alerts",
+      denied: "Allow notifications in Chrome settings",
+      unsupported: "Notifications are not supported here",
+      success: "Phone alerts enabled. A test notification was sent.",
+      disabled: "Phone alerts disabled.",
+      failed: "Could not enable alerts. Check Chrome notification permission."
+    }
+  };
+
+  let button = null;
+  let busy = false;
+  let enabled = false;
+  let statusMessage = "";
+  let lastToken = "";
+
+  const currentCopy = () => {
+    const lang = (document.documentElement.lang || "en").toLowerCase();
+    return labelsFor(lang);
+  };
+  const labelsFor = (lang) => lang.startsWith("ar") ? copy.ar : lang.startsWith("fr") ? copy.fr : copy.en;
+
+  const readToken = () => {
+    try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (_) { return ""; }
+  };
+
+  const authHeaders = () => {
+    const token = readToken();
+    return token ? { "Authorization": "Bearer " + token } : {};
+  };
+
+  async function api(path, options) {
+    const opts = options || {};
+    const headers = Object.assign({ "Accept": "application/json" }, authHeaders(), opts.headers || {});
+    if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+    const response = await fetch(path, Object.assign({}, opts, {
+      headers,
+      credentials: "same-origin",
+      cache: "no-store"
+    }));
+    let data = {};
+    try { data = await response.json(); } catch (_) {}
+    if (!response.ok || data.ok === false) throw new Error(data.error || data.detail || "Request failed.");
+    return data;
+  }
+
+  function showMessage(message) {
+    let node = document.getElementById("barber-push-message");
+    if (!node) {
+      node = document.createElement("div");
+      node.id = "barber-push-message";
+      node.style.cssText = "position:fixed;z-index:12001;inset-inline:16px;bottom:max(16px,env(safe-area-inset-bottom));margin:auto;max-width:420px;padding:13px 16px;border:1px solid rgba(212,175,122,.35);border-radius:14px;background:rgba(17,20,27,.96);color:#f4eee4;box-shadow:0 14px 40px rgba(0,0,0,.35);font:inherit;font-size:13px;line-height:1.6;text-align:center;opacity:0;transition:opacity .2s ease;";
+      document.body.appendChild(node);
+    }
+    node.textContent = message;
+    node.dir = document.documentElement.lang === "ar" ? "rtl" : "ltr";
+    node.style.opacity = "1";
+    window.clearTimeout(node._hideTimer);
+    node._hideTimer = window.setTimeout(() => { node.style.opacity = "0"; }, 5200);
+  }
+
+  function paintButton() {
+    if (!button) return;
+    const text = currentCopy();
+    button.disabled = busy;
+    button.classList.toggle("is-enabled", enabled);
+    button.setAttribute("aria-pressed", String(enabled));
+    const label = busy ? text.working : (statusMessage || (enabled ? text.enabled : text.enable));
+    button.innerHTML = '<span class="barber-push-icon" aria-hidden="true">' + (enabled ? "●" : "◉") + '</span><span>' + label + '</span>';
+    button.title = enabled ? text.disable : text.enable;
+  }
+
+  function ensureButton() {
+    const token = readToken();
+    const header = document.querySelector("#barber-modal .modal-header");
+    const barberPanel = document.querySelector("#barber-modal .modal-panel");
+    if (!token || !header || !barberPanel || barberPanel.classList.contains("login-mode")) {
+      if (button && !token) { button.remove(); button = null; }
+      return;
+    }
+
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.id = "barber-push-toggle";
+      button.addEventListener("click", togglePush);
+    }
+    let controls = header.querySelector("#barber-alert-controls");
+    if (!controls) {
+      controls = document.createElement("div");
+      controls.id = "barber-alert-controls";
+      header.appendChild(controls);
+    }
+    if (button.parentElement !== controls) controls.appendChild(button);
+    paintButton();
+  }
+
+  function decodeBase64Url(value) {
+    const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized + "=".repeat((4 - normalized.length % 4) % 4);
+    const binary = window.atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    return bytes;
+  }
+
+  function hasCurrentApplicationServerKey(subscription, expectedKey) {
+    const currentKey = subscription && subscription.options
+      ? subscription.options.applicationServerKey
+      : null;
+    if (!currentKey) return false;
+    const currentBytes = new Uint8Array(currentKey);
+    return currentBytes.length === expectedKey.length &&
+      currentBytes.every((value, index) => value === expectedKey[index]);
+  }
+
+  async function refreshStatus() {
+    const token = readToken();
+    if (!token) {
+      enabled = false;
+      ensureButton();
+      return;
+    }
+    try {
+      const status = await api("/api/barber/push/status");
+      const registration = await navigator.serviceWorker.getRegistration("/");
+      let localSubscription = registration
+        ? await registration.pushManager.getSubscription()
+        : null;
+      if (status.enabled && localSubscription) {
+        const keyResponse = await api("/api/barber/push/public-key");
+        const expectedKey = decodeBase64Url(keyResponse.public_key);
+        if (!hasCurrentApplicationServerKey(localSubscription, expectedKey)) {
+          await localSubscription.unsubscribe();
+          localSubscription = null;
+        }
+      }
+      enabled = status.enabled === true && Boolean(localSubscription);
+      statusMessage = "";
+      ensureButton();
+      paintButton();
+
+      let optedOut = false;
+      try { optedOut = localStorage.getItem(PUSH_OPT_OUT_KEY) === "1"; } catch (_) {}
+      if (!enabled && !autoEnableAttempted && !optedOut &&
+          "Notification" in window && Notification.permission === "granted" &&
+          "serviceWorker" in navigator && "PushManager" in window) {
+        autoEnableAttempted = true;
+        busy = true;
+        paintButton();
+        try {
+          await enablePush();
+        } catch (error) {
+          enabled = false;
+          statusMessage = error && error.message ? error.message : currentCopy().failed;
+          showMessage(statusMessage);
+        } finally {
+          busy = false;
+          paintButton();
+        }
+      }
+    } catch (_) {
+      ensureButton();
+    }
+  }
+
+  async function enablePush() {
+    if (!window.isSecureContext || !("serviceWorker" in navigator) ||
+        !("PushManager" in window) || !("Notification" in window)) {
+      statusMessage = currentCopy().unsupported;
+      paintButton();
+      return;
+    }
+
+    // Ask for permission immediately within the tap gesture, before awaiting network work.
+    const permission = Notification.permission === "granted"
+      ? "granted"
+      : await Notification.requestPermission();
+
+    if (permission !== "granted") {
+      statusMessage = permission === "denied" ? currentCopy().denied : currentCopy().failed;
+      paintButton();
+      showMessage(statusMessage);
+      return;
+    }
+
+    await navigator.serviceWorker.register("/barber-sw.js", { scope: "/" });
+    const registration = await navigator.serviceWorker.ready;
+    const keyResponse = await api("/api/barber/push/public-key");
+    const expectedKey = decodeBase64Url(keyResponse.public_key);
+    let existing = await registration.pushManager.getSubscription();
+    if (existing && !hasCurrentApplicationServerKey(existing, expectedKey)) {
+      await existing.unsubscribe();
+      existing = null;
+    }
+    const subscription = existing || await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: expectedKey
+    });
+
+    const saved = await api("/api/barber/push/subscribe", {
+      method: "POST",
+      body: JSON.stringify(subscription.toJSON())
+    });
+    if (!saved.subscribed) throw new Error("Subscription could not be saved.");
+
+    // Do not show an enabled state until the provider accepts a real test push.
+    const testResult = await api("/api/barber/push/test", { method: "POST", body: "{}" });
+    if (!testResult.sent) throw new Error("The phone subscription did not accept a test notification.");
+    enabled = true;
+    statusMessage = "";
+    try { localStorage.removeItem(PUSH_OPT_OUT_KEY); } catch (_) {}
+    paintButton();
+    showMessage(currentCopy().success);
+  }
+
+  async function disablePush() {
+    const registration = await navigator.serviceWorker.getRegistration("/");
+    const subscription = registration ? await registration.pushManager.getSubscription() : null;
+    await api("/api/barber/push/subscribe", {
+      method: "DELETE",
+      body: JSON.stringify({ endpoint: subscription ? subscription.endpoint : "" })
+    });
+    if (subscription) await subscription.unsubscribe();
+    enabled = false;
+    statusMessage = "";
+    try { localStorage.setItem(PUSH_OPT_OUT_KEY, "1"); } catch (_) {}
+    paintButton();
+    showMessage(currentCopy().disabled);
+  }
+
+  async function togglePush() {
+    if (busy) return;
+    busy = true;
+    statusMessage = "";
+    paintButton();
+    try {
+      if (enabled) await disablePush();
+      else await enablePush();
+    } catch (error) {
+      enabled = false;
+      statusMessage = error && error.message ? error.message : currentCopy().failed;
+      paintButton();
+      showMessage(statusMessage);
+    } finally {
+      busy = false;
+      paintButton();
+    }
+  }
+
+  // Auth and dashboard-render events replace the old document-wide observer.
+  window.addEventListener("barber-auth-changed", () => {
+    lastToken = readToken();
+    window.setTimeout(() => {
+      ensureButton();
+      refreshStatus();
+    }, 0);
+  });
+  window.addEventListener("barber-dashboard-rendered", ensureButton);
+
+  window.addEventListener("focus", refreshStatus);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshStatus();
+  });
+
+  // A low-frequency fallback only checks for an auth change.
+  window.setInterval(() => {
+    const token = readToken();
+    if (token !== lastToken) {
+      lastToken = token;
+      ensureButton();
+      refreshStatus();
+    }
+  }, 12000);
+
+  document.addEventListener("click", (event) => {
+    if (event.target && event.target.closest && event.target.closest("[data-locale]")) {
+      window.setTimeout(paintButton, 0);
+    }
+  }, true);
+
+  window.setTimeout(() => {
+    lastToken = readToken();
+    ensureButton();
+    refreshStatus();
+  }, 500);
+})();
+</script>
+
+"""
+
+
+_BARBER_PUSH_SERVICE_WORKER = r"""
+const BARBER_HOME = "/barber";
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; }
+  catch (_) { payload = { body: event.data ? event.data.text() : "A new appointment was booked." }; }
+  const title = payload.title || "New booking · Barber Hacen";
+  event.waitUntil(self.registration.showNotification(title, {
+    body: payload.body || "A new appointment has just been booked.",
+    icon: "/barber-icon.svg",
+    badge: "/barber-icon.svg",
+    tag: payload.tag || ("barber-booking-" + Date.now()),
+    renotify: true,
+    requireInteraction: true,
+    silent: false,
+    vibrate: Array.isArray(payload.vibrate) ? payload.vibrate : [250, 120, 250, 120, 550],
+    data: { url: payload.url || BARBER_HOME }
+  }));
+});
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || BARBER_HOME, self.location.origin).href;
+  event.waitUntil(clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (windows) => {
+    for (const client of windows) {
+      if ("focus" in client) {
+        try {
+          if ("navigate" in client && client.url !== target) await client.navigate(target);
+          return client.focus();
+        } catch (_) {}
+      }
+    }
+    return clients.openWindow(target);
+  }));
+});
+
+"""
+
+
+
+_BARBER_SCROLL_STYLE = r"""
+<style id="barber-dashboard-scroll-fix">
+html, body {
+  height: auto !important;
+  min-height: 100% !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+  overscroll-behavior-y: auto !important;
+}
+body { min-height: 100vh !important; }
+#app, #root, #barber-app, #barber-root, main,
+.dashboard, .dashboard-shell, .dashboard-layout,
+.admin-dashboard, .admin-shell, .admin-layout,
+.barber-dashboard, .barber-shell, .barber-layout {
+  max-height: none !important;
+}
+.barber-portal-page #action-modal {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 10000 !important;
+  align-items: center;
+  justify-content: center;
+}
+.barber-portal-page #action-modal.open {
+  display: flex !important;
+}
+.barber-portal-page #action-modal .modal-panel {
+  position: relative !important;
+  max-height: 88dvh !important;
+  overflow: hidden !important;
+}
+.barber-portal-page #action-modal .modal-body {
+  min-height: 0 !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+</style>
+"""
+
+_BARBER_SCROLL_SCRIPT = r"""
+<script id="barber-dashboard-scroll-unlock">
+(() => {
+  const unlockDashboardScroll = () => {
+    const root = document.documentElement;
+    const body = document.body;
+    if (!body) return;
+    for (const el of [root, body]) {
+      el.style.setProperty('overflow-x', 'hidden', 'important');
+      el.style.setProperty('overflow-y', 'auto', 'important');
+      el.style.setProperty('-webkit-overflow-scrolling', 'touch');
+    }
+  };
+  unlockDashboardScroll();
+  window.addEventListener('load', unlockDashboardScroll, { once: true });
+  window.addEventListener('resize', unlockDashboardScroll, { passive: true });
+})();
+</script>
+
+"""
+
+_CLIENT_AUTH_MOBILE_STYLE = r"""
+<style id="client-auth-mobile-registration-visibility">
+@media (max-width: 640px) {
+  .client-auth-switch { display:flex!important; flex-direction:column!important; align-items:stretch!important; position:sticky!important; bottom:0!important; z-index:1000!important; width:100%!important; box-sizing:border-box!important; margin:16px 0 0!important; padding:14px 0 max(14px,env(safe-area-inset-bottom))!important; border-top:1px solid rgba(212,175,122,.38)!important; background:linear-gradient(180deg,rgba(17,20,27,.92),#11141b 35%)!important; color:#d8dce4!important; text-align:center!important; visibility:visible!important; opacity:1!important; }
+  #client-create-account { display:flex!important; visibility:visible!important; opacity:1!important; pointer-events:auto!important; width:100%!important; min-height:50px!important; align-items:center!important; justify-content:center!important; margin:0!important; border:1px solid rgba(212,175,122,.7)!important; border-radius:12px!important; background:linear-gradient(135deg,#e2bd82,#bd8b4e)!important; color:#171717!important; font-size:15px!important; font-weight:800!important; box-shadow:0 5px 18px rgba(212,175,122,.18)!important; -webkit-tap-highlight-color:transparent; }
+}
+</style>
+"""
+
+_CLIENT_AUTH_REGISTER_SCRIPT = r"""
+<script id="client-auth-register-flow">
+(() => {
+  if (window.__clientAuthRegisterFlowInstalled) return;
+  window.__clientAuthRegisterFlowInstalled = true;
+
+  const body = document.getElementById('client-modal-body');
+  if (!body) return;
+
+  const addRegistrationAction = () => {
+    const loginForm = body.querySelector('#standalone-login-form');
+    if (!loginForm || body.querySelector('#client-create-account')) return;
+
+    const switcher = document.createElement('div');
+    switcher.className = 'client-auth-switch';
+    switcher.style.cssText = 'display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:9px!important;margin:16px 0 4px!important;padding:14px 0 8px!important;border-top:1px solid rgba(212,175,122,.28)!important;text-align:center!important;color:#c3c7d0!important;';
+    const message = document.createElement('span');
+    message.textContent = "New to Barber Hacen?";
+    message.style.cssText = 'display:block!important;font-size:13px!important;color:#c3c7d0!important;';
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = 'client-create-account';
+    button.className = 'btn btn-primary';
+    button.textContent = 'Create Account';
+    button.style.cssText = 'display:flex!important;visibility:visible!important;opacity:1!important;pointer-events:auto!important;width:100%!important;min-height:50px!important;align-items:center!important;justify-content:center!important;margin:0!important;border:1px solid rgba(212,175,122,.7)!important;border-radius:12px!important;background:linear-gradient(135deg,#e2bd82,#bd8b4e)!important;color:#171717!important;font-size:15px!important;font-weight:800!important;box-shadow:0 5px 18px rgba(212,175,122,.18)!important;cursor:pointer!important;-webkit-tap-highlight-color:transparent;';
+    button.addEventListener('click', () => showRegistration(loginForm, switcher));
+    switcher.append(message, button);
+    loginForm.insertAdjacentElement('afterend', switcher);
+  };
+
+  const showRegistration = (loginForm, switcher) => {
+    if (body.querySelector('#client-registration-panel')) return;
+    loginForm.style.display = 'none';
+    switcher.style.display = 'none';
+
+    const panel = document.createElement('section');
+    panel.id = 'client-registration-panel';
+    panel.style.cssText = 'display:block;width:100%;box-sizing:border-box;padding:4px 0 12px;';
+    panel.innerHTML =
+      '<p class="sheet-subtitle" style="margin:0 0 16px;">Create your client account to manage your bookings.</p>' +
+      '<div id="client-registration-error" aria-live="polite"></div>' +
+      '<form class="form-grid" id="client-registration-form" novalidate>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-name">Full Name</label><input class="text-input" id="client-reg-name" type="text" autocomplete="name" maxlength="100" placeholder="Enter your full name" required></div>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-phone">Phone Number</label><input class="text-input" id="client-reg-phone" type="tel" inputmode="numeric" maxlength="10" pattern="0[0-9]{9}" autocomplete="tel" placeholder="e.g. 0612345678" required></div>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-phone-confirm">Confirm Phone Number</label><input class="text-input" id="client-reg-phone-confirm" type="tel" inputmode="numeric" maxlength="10" pattern="0[0-9]{9}" placeholder="Re-enter your phone number" required></div>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-email">Email Address <span class="optional-tag">Optional</span></label><input class="text-input" id="client-reg-email" type="email" autocomplete="email" placeholder="you@example.com"></div>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-password">Password</label><input class="text-input" id="client-reg-password" type="password" autocomplete="new-password" minlength="4" placeholder="At least 4 characters" required></div>' +
+        '<div class="field-group"><label class="field-label" for="client-reg-password-confirm">Confirm Password</label><input class="text-input" id="client-reg-password-confirm" type="password" autocomplete="new-password" minlength="4" placeholder="Re-enter your password" required></div>' +
+        '<button class="btn btn-primary" id="client-registration-submit" type="submit" style="width:100%;min-height:48px;">Create Account</button>' +
+      '</form>' +
+      '<button class="link-btn" id="client-registration-back" type="button" style="display:block;margin:16px auto 0;">Already have an account? Sign in</button>';
+    switcher.insertAdjacentElement('afterend', panel);
+
+    panel.querySelector('#client-registration-back').addEventListener('click', () => {
+      panel.remove();
+      loginForm.style.display = '';
+      switcher.style.display = 'flex';
+      const phone = document.getElementById('cl-phone');
+      if (phone) phone.focus();
+    });
+
+    panel.querySelector('#client-registration-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const value = (id) => panel.querySelector(id).value.trim();
+      const full_name = value('#client-reg-name');
+      const phone = value('#client-reg-phone');
+      const confirm_phone = value('#client-reg-phone-confirm');
+      const email = value('#client-reg-email');
+      const password = panel.querySelector('#client-reg-password').value;
+      const confirm_password = panel.querySelector('#client-reg-password-confirm').value;
+      const errorBox = panel.querySelector('#client-registration-error');
+      const submit = panel.querySelector('#client-registration-submit');
+
+      const showError = (message) => {
+        errorBox.innerHTML = '';
+        const item = document.createElement('div');
+        item.className = 'form-error-banner';
+        item.textContent = message;
+        errorBox.appendChild(item);
+      };
+
+      if (!full_name) return showError('Please enter your full name.');
+      if (!/^0[0-9]{9}$/.test(phone)) return showError('Enter a valid 10-digit phone number starting with 0.');
+      if (phone !== confirm_phone) return showError('The phone numbers do not match.');
+      if (email && !panel.querySelector('#client-reg-email').checkValidity()) return showError('Please enter a valid email address.');
+      if (password.length < 4) return showError('Your password must contain at least 4 characters.');
+      if (password !== confirm_password) return showError('The passwords do not match.');
+
+      submit.disabled = true;
+      submit.textContent = 'Creating account...';
+      errorBox.innerHTML = '';
+      try {
+        const response = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+          body: JSON.stringify({ full_name, phone, confirm_phone, email, password, confirm_password })
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.ok === false) {
+          throw new Error(data.error || data.detail || 'Could not create your account. Please try again.');
+        }
+        if (!data.token) throw new Error('Your account was created, but sign-in could not be completed. Please sign in.');
+        try {
+          localStorage.setItem('lumiere_auth_token', data.token);
+        } catch (_) {
+          throw new Error('Your browser blocked account sign-in storage. Please allow site storage and try again.');
+        }
+        window.dispatchEvent(new Event('barber-auth-changed'));
+        window.location.reload();
+      } catch (error) {
+        showError(error && error.message ? error.message : 'Could not create your account. Please try again.');
+        submit.disabled = false;
+        submit.textContent = 'Create Account';
+      }
+    });
+    panel.querySelector('#client-reg-name').focus();
+  };
+
+  const observer = new MutationObserver(addRegistrationAction);
+  observer.observe(body, { childList: true, subtree: true });
+  addRegistrationAction();
+})();
+</script>
+""";
+
+_CUSTOMER_HEADER_SCRIPT = r"""
+<script id="customer-hide-barber-shortcut">
+(() => {
+  const isBarberPath = (value) => {
+    if (!value) return false;
+    try {
+      const path = new URL(value, window.location.origin).pathname.replace(/\/+$/, '');
+      return path === '/barber';
+    } catch (_) {
+      return value === '/barber' || value.startsWith('/barber?') || value.startsWith('/barber#');
+    }
+  };
+  const removeBarberShortcut = () => {
+    // The customer header is populated later by app.js. Remove its generated
+    // button by ID and label whenever the header is re-rendered.
+    const topbar = document.getElementById('topbar-actions');
+    if (topbar) {
+      topbar.querySelectorAll('#btn-open-barber').forEach((el) => el.remove());
+      topbar.querySelectorAll('button').forEach((el) => {
+        const label = (el.textContent || '').trim().toLowerCase();
+        if (label === 'barber' || label === 'barber studio') el.remove();
+      });
+    }
+    document.querySelectorAll('a[href], [data-href]').forEach((el) => {
+      const href = el.getAttribute('href') || el.getAttribute('data-href') || '';
+      if (isBarberPath(href)) el.remove();
+    });
+    document.querySelectorAll('button[onclick], [role="link"][onclick]').forEach((el) => {
+      const action = el.getAttribute('onclick') || '';
+      if (action.includes('/barber')) el.remove();
+    });
+  };
+  removeBarberShortcut();
+  if (document.documentElement) {
+    new MutationObserver(removeBarberShortcut).observe(document.documentElement, {
+      childList: true,
+      subtree: true
+    });
+  }
+})();
+</script>
+"""
+
+
+_QAZA_NOTICE_SCRIPT = r"""
+<style id="qaza-warning-popup-style">
+#qaza-warning-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2147483000;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(4, 6, 10, .82);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  opacity: 0;
+  animation: qazaWarningFadeIn .28s ease forwards;
+}
+@keyframes qazaWarningFadeIn { to { opacity: 1; } }
+#qaza-warning-card {
+  position: relative;
+  width: min(500px, 100%);
+  max-height: min(92dvh, 850px);
+  overflow: auto;
+  padding: 30px clamp(18px, 5vw, 34px) 26px;
+  border: 1px solid rgba(212, 175, 122, .36);
+  border-radius: 24px;
+  color: #f4f0e9;
+  text-align: center;
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(212,175,122,.12), transparent 52%),
+    linear-gradient(145deg, #171b24, #0e1118);
+  box-shadow: 0 30px 100px rgba(0,0,0,.56), inset 0 1px 0 rgba(255,255,255,.045);
+  transform: translateY(14px) scale(.985);
+  animation: qazaWarningCardIn .34s cubic-bezier(.2,.8,.2,1) .04s forwards;
+}
+@keyframes qazaWarningCardIn { to { transform: translateY(0) scale(1); } }
+#qaza-warning-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 50%;
+  color: #f7f2e9;
+  background: rgba(255,255,255,.07);
+  font: inherit;
+  font-size: 23px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, transform .18s ease;
+}
+#qaza-warning-close:hover {
+  background: rgba(255,255,255,.14);
+  border-color: rgba(255,255,255,.25);
+  transform: rotate(90deg);
+}
+#qaza-warning-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 auto 12px;
+  padding: 7px 12px;
+  border: 1px solid rgba(239,85,85,.25);
+  border-radius: 999px;
+  color: #ff9999;
+  background: rgba(214,55,55,.09);
+  font-size: .74rem;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+#qaza-warning-title {
+  margin: 0 auto 10px;
+  max-width: 390px;
+  color: #f6eee2;
+  font-size: clamp(1.2rem, 4vw, 1.55rem);
+  font-weight: 750;
+  line-height: 1.55;
+}
+#qaza-warning-copy {
+  margin: 0 auto 19px;
+  max-width: 390px;
+  color: #b7bbc5;
+  font-size: .91rem;
+  line-height: 1.85;
+}
+#qaza-warning-image-frame {
+  position: relative;
+  width: min(100%, 310px);
+  aspect-ratio: 1 / 1;
+  margin: 0 auto 22px;
+  overflow: hidden;
+  border: 1px solid rgba(255,255,255,.12);
+  border-radius: 19px;
+  background: #090b10;
+  box-shadow: 0 16px 38px rgba(0,0,0,.36);
+}
+#qaza-warning-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+#qaza-warning-mark {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 2px solid rgba(255,255,255,.92);
+  border-radius: 50%;
+  color: #fff;
+  background: #d93636;
+  box-shadow: 0 5px 18px rgba(0,0,0,.38), 0 0 18px rgba(217,54,54,.34);
+  font: 800 34px/1 Arial, sans-serif;
+}
+#qaza-warning-image-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(0,0,0,.08), transparent 35%, rgba(0,0,0,.1));
+}
+
+#qaza-warning-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+#qaza-warning-understood {
+  min-width: 170px;
+  min-height: 47px;
+  padding: 11px 24px;
+  border: 1px solid rgba(244,213,169,.65);
+  border-radius: 13px;
+  color: #17120c;
+  background: linear-gradient(140deg, #e7c795, #c49a62);
+  box-shadow: 0 8px 22px rgba(0,0,0,.22);
+  font: inherit;
+  font-size: .9rem;
+  font-weight: 750;
+  cursor: pointer;
+  transition: transform .18s ease, filter .18s ease;
+}
+#qaza-warning-understood:hover {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+#qaza-warning-understood:focus-visible,
+#qaza-warning-close:focus-visible {
+  outline: 3px solid rgba(231,199,149,.65);
+  outline-offset: 3px;
+}
+@media (max-width: 520px) {
+  #qaza-warning-overlay { padding: 12px; }
+  #qaza-warning-card { padding: 27px 17px 21px; border-radius: 20px; }
+  #qaza-warning-image-frame { width: min(100%, 270px); margin-bottom: 18px; }
+  #qaza-warning-copy { font-size: .85rem; margin-bottom: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #qaza-warning-overlay, #qaza-warning-card { animation: none; opacity: 1; transform: none; }
+}
+</style>
+<script id="qaza-warning-popup-script">
+(() => {
+  if (window.location.pathname === '/barber' || window.location.pathname.startsWith('/barber/')) return;
+  if (window.__barberQazaNoticeReady) return;
+  window.__barberQazaNoticeReady = true;
+
+  const copy = {
+    ar: {
+      kicker: 'تنبيه بخصوص قصات الشعر',
+      title: 'عذرًا، لا نقدّم هذا النوع من قصّات الشعر',
+      body: 'نعتذر، خدمة الحلاقة لدينا لا تشمل هذا النمط. شكرًا لتفهمكم.',
+      close: 'فهمت، متابعة',
+      closeLabel: 'إغلاق التنبيه'
+    },
+    fr: {
+      kicker: 'Information sur les coupes',
+      title: 'Désolé, nous ne proposons pas ce type de coupe',
+      body: 'Ce style ne fait pas partie des coupes proposées chez Barber Hacen. Merci de votre compréhension.',
+      close: 'Compris, continuer',
+      closeLabel: 'Fermer cet avertissement'
+    },
+    en: {
+      kicker: 'Haircut notice',
+      title: "Sorry, we don't offer this type of haircut",
+      body: 'This style is not among the haircuts offered at Barber Hacen. Thank you for your understanding.',
+      close: 'Understood, continue',
+      closeLabel: 'Close this notice'
+    }
+  };
+
+  const getLocale = () => {
+    const lang = (document.documentElement.lang || 'en').toLowerCase();
+    return lang.startsWith('ar') ? 'ar' : lang.startsWith('fr') ? 'fr' : 'en';
+  };
+
+  const acceptedAlready = () => {
+    if (window.__barberQazaAccepted) return true;
+    try { return sessionStorage.getItem('barberdz_qaza_notice_accepted') === '1'; }
+    catch (_) { return false; }
+  };
+
+  let activeOverlay = null;
+  let refreshLocale = null;
+
+  window.showQazaWarning = (onContinue) => {
+    if (acceptedAlready()) {
+      if (typeof onContinue === 'function') onContinue();
+      return;
+    }
+    if (activeOverlay || document.getElementById('qaza-warning-overlay')) return;
+
+    const overlay = document.createElement('div');
+    overlay.id = 'qaza-warning-overlay';
+    overlay.innerHTML =
+      "<section id='qaza-warning-card' role='dialog' aria-modal='true' aria-labelledby='qaza-warning-title' aria-describedby='qaza-warning-copy'>" +
+        "<button id='qaza-warning-close' type='button' aria-label='Close'>×</button>" +
+        "<div id='qaza-warning-kicker'></div>" +
+        "<h2 id='qaza-warning-title'></h2>" +
+        "<p id='qaza-warning-copy'></p>" +
+        "<div id='qaza-warning-image-frame'>" +
+          "<img id='qaza-warning-image' alt='Example of a partially shaved haircut marked with a red cross' loading='eager' decoding='async'>" +
+          "<span id='qaza-warning-mark' aria-hidden='true'>×</span>" +
+        "</div>" +
+        "<div id='qaza-warning-actions'><button id='qaza-warning-understood' type='button'></button></div>" +
+      "</section>";
+
+    const localize = () => {
+      const locale = getLocale();
+      const text = copy[locale];
+      overlay.dir = locale === 'ar' ? 'rtl' : 'ltr';
+      overlay.querySelector('#qaza-warning-kicker').textContent = text.kicker;
+      overlay.querySelector('#qaza-warning-title').textContent = text.title;
+      overlay.querySelector('#qaza-warning-copy').textContent = text.body;
+      overlay.querySelector('#qaza-warning-understood').textContent = text.close;
+      overlay.querySelector('#qaza-warning-close').setAttribute('aria-label', text.closeLabel);
+    };
+
+    const image = overlay.querySelector('#qaza-warning-image');
+    const imageSources = [
+      'https://i.pinimg.com/736x/8c/ef/33/8cef336bb259ca25318c61c39ea617f3.jpg',
+      'https://www.newsroom.info/UploadCache/libfiles/19/8/800x450o/290.jpg',
+      'https://pbs.twimg.com/media/D92HZKzWsAYcu9M.jpg'
+    ];
+    let imageSourceIndex = 0;
+    image.src = imageSources[imageSourceIndex];
+    image.addEventListener('error', () => {
+      imageSourceIndex += 1;
+      if (imageSourceIndex < imageSources.length) image.src = imageSources[imageSourceIndex];
+    });
+
+    const previousBodyOverflow = document.body.style.overflow;
+    const previousRootOverflow = document.documentElement.style.overflow;
+    let localeObserver = null;
+
+    const close = () => {
+      overlay.remove();
+      activeOverlay = null;
+      refreshLocale = null;
+      document.body.style.overflow = previousBodyOverflow;
+      document.documentElement.style.overflow = previousRootOverflow;
+      document.removeEventListener('keydown', onKeyDown);
+      if (localeObserver) localeObserver.disconnect();
+    };
+
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') close();
+    };
+
+    overlay.querySelector('#qaza-warning-close').addEventListener('click', close);
+    overlay.querySelector('#qaza-warning-understood').addEventListener('click', () => {
+      window.__barberQazaAccepted = true;
+      try { sessionStorage.setItem('barberdz_qaza_notice_accepted', '1'); } catch (_) {}
+      close();
+      if (typeof onContinue === 'function') onContinue();
+    });
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay) close();
+    });
+
+    localize();
+    refreshLocale = localize;
+    activeOverlay = overlay;
+    document.body.appendChild(overlay);
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    document.addEventListener('keydown', onKeyDown);
+    overlay.querySelector('#qaza-warning-close').focus();
+
+    localeObserver = new MutationObserver(() => {
+      if (refreshLocale) refreshLocale();
+    });
+    localeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['lang']
+    });
+  };
+})();
+</script>
+"""
+_BARBER_NOTIFICATION_STYLE = r"""
+
+<style id="barber-notification-sound-style">
+#barber-notification-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 40px;
+  margin-inline-start: auto;
+  padding: 0 13px;
+  border: 1px solid rgba(212,175,122,.42);
+  border-radius: 999px;
+  background: rgba(212,175,122,.10);
+  color: #f0d5ad;
+  font: inherit;
+  font-size: .76rem;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, color .18s ease, transform .18s ease;
+}
+#barber-notification-toggle:hover {
+  border-color: rgba(240,213,173,.78);
+  background: rgba(212,175,122,.17);
+  transform: translateY(-1px);
+}
+#barber-notification-toggle.is-enabled {
+  border-color: rgba(111,203,157,.48);
+  background: rgba(60,150,103,.15);
+  color: #a9edc6;
+}
+#barber-notification-toggle:focus-visible {
+  outline: 2px solid #e5c18c;
+  outline-offset: 3px;
+}
+#barber-notification-toggle:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+  transform: none;
+}
+#barber-notification-toggle .barber-sound-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  background: rgba(212,175,122,.13);
+  font-size: 13px;
+}
+#barber-notification-toggle.is-enabled .barber-sound-icon {
+  background: rgba(111,203,157,.16);
+}
+#barber-new-booking-toast {
+  position: fixed;
+  z-index: 12000;
+  inset-inline-end: 18px;
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: min(360px, calc(100vw - 36px));
+  padding: 14px 16px;
+  border: 1px solid rgba(212,175,122,.38);
+  border-radius: 16px;
+  background: rgba(17,20,27,.96);
+  color: #f4eee4;
+  box-shadow: 0 16px 44px rgba(0,0,0,.38);
+  font: inherit;
+  font-size: .88rem;
+  line-height: 1.55;
+  opacity: 0;
+  transform: translateY(9px);
+  transition: opacity .2s ease, transform .2s ease;
+  pointer-events: none;
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+#barber-new-booking-toast.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (max-width: 520px) {
+  #barber-notification-toggle {
+    min-height: 36px;
+    gap: 6px;
+    padding: 0 9px;
+    font-size: .67rem;
+  }
+  #barber-notification-toggle .barber-sound-icon {
+    width: 17px;
+    height: 17px;
+  }
+  .barber-portal-page #barber-modal .modal-header {
+    gap: 8px;
+  }
+}
+</style>
+
+"""
+
+_BARBER_NOTIFICATION_SCRIPT = r"""
+<style id="barber-alert-controls-layout">
+#barber-alert-controls {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+}
+#barber-modal .modal-header { position: relative; }
+@media (max-width: 520px) {
+  #barber-modal .modal-header {
+    position: relative !important;
+    display: block !important;
+    min-height: 88px !important;
+    padding: 12px 14px !important;
+  }
+  #barber-modal-title { display: none !important; }
+  #barber-alert-controls {
+    position: absolute !important;
+    top: 10px !important;
+    right: 14px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-end !important;
+    justify-content: flex-start !important;
+    gap: 7px !important;
+    width: max-content;
+    max-width: calc(100% - 64px);
+    margin: 0 !important;
+    z-index: 10;
+  }
+  #barber-alert-controls button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-height: 34px !important;
+    max-width: 100%;
+    margin: 0 !important;
+    padding: 0 10px !important;
+    font-size: .67rem !important;
+    white-space: nowrap;
+  }
+  #barber-modal-close {
+    position: absolute !important;
+    top: 12px !important;
+    left: 14px !important;
+    right: auto !important;
+    margin: 0 !important;
+    z-index: 11;
+  }
+}
+</style>
+
+<script id="barber-notification-sound-script">
+(() => {
+  if (window.__barberOrderSoundInstalled) return;
+  window.__barberOrderSoundInstalled = true;
+
+  const TOKEN_KEY = 'lumiere_auth_token';
+  const POLL_MS = 10000;
+  const labels = {
+    ar: {
+      enable: 'تفعيل صوت الحجوزات',
+      enabled: 'الصوت مفعّل',
+      disable: 'إيقاف الصوت',
+      unavailable: 'الصوت غير مدعوم',
+      one: 'وصل حجز جديد',
+      many: 'حجوزات جديدة'
+    },
+    fr: {
+      enable: 'Activer le son',
+      enabled: 'Son activé',
+      disable: 'Désactiver le son',
+      unavailable: 'Son non disponible',
+      one: 'Nouvelle réservation reçue',
+      many: 'nouvelles réservations'
+    },
+    en: {
+      enable: 'Enable order sound',
+      enabled: 'Sound is on',
+      disable: 'Turn sound off',
+      unavailable: 'Sound unavailable',
+      one: 'New booking received',
+      many: 'new bookings'
+    }
+  };
+
+  let activeToken = '';
+  let baselineReady = false;
+  let requestInFlight = false;
+  let soundEnabled = false;
+  let audioContext = null;
+  let button = null;
+  let toastTimer = null;
+  const seenBookingIds = new Set();
+
+  const locale = () => {
+    const value = (document.documentElement.lang || 'en').toLowerCase();
+    return value.startsWith('ar') ? 'ar' : value.startsWith('fr') ? 'fr' : 'en';
+  };
+
+  const copy = () => labels[locale()];
+
+  const readToken = () => {
+    try {
+      return localStorage.getItem(TOKEN_KEY) || '';
+    } catch (_) {
+      return '';
+    }
+  };
+
+  const updateButton = () => {
+    if (!button) return;
+    const text = copy();
+    const isArmed = soundEnabled && audioContext && audioContext.state === 'running';
+    button.classList.toggle('is-enabled', Boolean(isArmed));
+    button.setAttribute('aria-pressed', String(Boolean(isArmed)));
+    button.innerHTML =
+      '<span class="barber-sound-icon" aria-hidden="true">' + (isArmed ? '♫' : '♪') + '</span>' +
+      '<span>' + (isArmed ? text.enabled : text.enable) + '</span>';
+    button.title = isArmed ? text.disable : text.enable;
+  };
+
+  const hideButton = () => {
+    if (button) {
+      button.remove();
+      button = null;
+    }
+  };
+
+  const ensureButton = () => {
+    const header = document.querySelector('#barber-modal .modal-header');
+    if (!header) return;
+    const closeButton = document.getElementById('barber-modal-close');
+
+    if (!button) {
+      button = document.createElement('button');
+      button.type = 'button';
+      button.id = 'barber-notification-toggle';
+      button.addEventListener('click', toggleSound);
+    }
+    let controls = header.querySelector('#barber-alert-controls');
+    if (!controls) {
+      controls = document.createElement('div');
+      controls.id = 'barber-alert-controls';
+      header.appendChild(controls);
+    }
+    if (button.parentElement !== controls) controls.appendChild(button);
+    updateButton();
+  };
+
+  const playChime = () => {
+    if (!soundEnabled || !audioContext || audioContext.state !== 'running') return;
+
+    // A brighter, repeated five-second alert. The browser/device volume still
+    // controls the final output level.
+    const now = audioContext.currentTime;
+    const notes = [
+      { frequency: 784, offset: 0, duration: 0.28 },
+      { frequency: 988, offset: 0.22, duration: 0.28 },
+      { frequency: 1174, offset: 0.44, duration: 0.34 },
+      { frequency: 988, offset: 0.86, duration: 0.28 },
+      { frequency: 1174, offset: 1.08, duration: 0.38 }
+    ];
+
+    for (let repeat = 0; repeat < 3; repeat += 1) {
+      const cycleOffset = repeat * 1.62;
+      notes.forEach((note) => {
+        const start = now + cycleOffset + note.offset;
+        const oscillator = audioContext.createOscillator();
+        const overtone = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        const overtoneGain = audioContext.createGain();
+
+        oscillator.type = 'sine';
+        oscillator.frequency.setValueAtTime(note.frequency, start);
+        overtone.type = 'triangle';
+        overtone.frequency.setValueAtTime(note.frequency * 2, start);
+
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.21, start + 0.025);
+        gain.gain.setValueAtTime(0.16, start + note.duration * 0.48);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + note.duration);
+
+        overtoneGain.gain.setValueAtTime(0.0001, start);
+        overtoneGain.gain.exponentialRampToValueAtTime(0.035, start + 0.03);
+        overtoneGain.gain.exponentialRampToValueAtTime(0.0001, start + note.duration * 0.82);
+
+        oscillator.connect(gain);
+        gain.connect(audioContext.destination);
+        overtone.connect(overtoneGain);
+        overtoneGain.connect(audioContext.destination);
+
+        oscillator.start(start);
+        overtone.start(start);
+        oscillator.stop(start + note.duration + 0.02);
+        overtone.stop(start + note.duration);
+      });
+    }
+  };
+
+  async function toggleSound() {
+    if (soundEnabled) {
+      soundEnabled = false;
+      updateButton();
+      return;
+    }
+
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) {
+      if (button) {
+        button.disabled = true;
+        button.textContent = copy().unavailable;
+      }
+      return;
+    }
+
+    try {
+      if (!audioContext || audioContext.state === 'closed') {
+        audioContext = new AudioContextClass();
+      }
+      await audioContext.resume();
+      if (audioContext.state !== 'running') {
+        throw new Error('Browser audio is still blocked');
+      }
+      soundEnabled = true;
+      updateButton();
+      playChime();
+    } catch (_) {
+      soundEnabled = false;
+      updateButton();
+    }
+  }
+
+  const showNewBookingToast = (bookings) => {
+    const text = copy();
+    const toast = document.createElement('div');
+    toast.id = 'barber-new-booking-toast';
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('aria-live', 'polite');
+    toast.dir = locale() === 'ar' ? 'rtl' : 'ltr';
+
+    if (bookings.length === 1) {
+      const reference = bookings[0].ref_code || bookings[0].id || '';
+      toast.textContent = text.one + (reference ? ' · ' + String(reference) : '');
+    } else {
+      toast.textContent = String(bookings.length) + ' ' + text.many;
+    }
+
+    const previous = document.getElementById('barber-new-booking-toast');
+    if (previous) previous.remove();
+    document.body.appendChild(toast);
+    window.requestAnimationFrame(() => toast.classList.add('is-visible'));
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      toast.classList.remove('is-visible');
+      window.setTimeout(() => toast.remove(), 250);
+    }, 6500);
+  };
+
+  const resetSession = () => {
+    activeToken = '';
+    baselineReady = false;
+    seenBookingIds.clear();
+    soundEnabled = false;
+    hideButton();
+    if (audioContext && audioContext.state !== 'closed') {
+      audioContext.close().catch(() => {});
+    }
+    audioContext = null;
+  };
+
+  const bookingKey = (booking) => {
+    if (!booking) return '';
+    const value = booking.id !== undefined && booking.id !== null
+      ? booking.id
+      : booking.ref_code;
+    return value === undefined || value === null ? '' : String(value);
+  };
+
+  async function pollBookings() {
+    if (requestInFlight || !navigator.onLine) return;
+    const token = readToken();
+
+    if (!token) {
+      if (activeToken) resetSession();
+      return;
+    }
+
+    if (token !== activeToken) {
+      resetSession();
+      activeToken = token;
+    }
+
+    requestInFlight = true;
+    try {
+      const response = await fetch('/api/barber/bookings', {
+        method: 'GET',
+        headers: {
+          'Authorization': 'Bearer ' + token,
+          'Accept': 'application/json'
+        },
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+
+      if (response.status === 401 || response.status === 403) {
+        resetSession();
+        return;
+      }
+      if (!response.ok) return;
+
+      const payload = await response.json();
+      if (payload.ok === false || !Array.isArray(payload.bookings)) return;
+
+      ensureButton();
+
+      if (!baselineReady) {
+        payload.bookings.forEach((booking) => {
+          const key = bookingKey(booking);
+          if (key) seenBookingIds.add(key);
+        });
+        baselineReady = true;
+        return;
+      }
+
+      const newBookings = [];
+      payload.bookings.forEach((booking) => {
+        const key = bookingKey(booking);
+        if (!key || seenBookingIds.has(key)) return;
+        seenBookingIds.add(key);
+        newBookings.push(booking);
+      });
+
+      if (newBookings.length) {
+        window.dispatchEvent(new CustomEvent('barber-new-bookings', {
+          detail: { bookings: newBookings }
+        }));
+        if (soundEnabled && audioContext) {
+          if (audioContext.state === 'running') {
+            playChime();
+          } else {
+            audioContext.resume().then(() => {
+              if (soundEnabled) playChime();
+            }).catch(() => {});
+          }
+        }
+        showNewBookingToast(newBookings);
+      }
+    } catch (_) {
+      // Network interruptions are retried on the next polling cycle.
+    } finally {
+      requestInFlight = false;
+    }
+  }
+
+  document.addEventListener('click', (event) => {
+    if (event.target && event.target.closest && event.target.closest('[data-locale]')) {
+      window.setTimeout(updateButton, 0);
+    }
+  }, true);
+
+  window.addEventListener('barber-auth-changed', () => {
+    const token = readToken();
+    if (token !== activeToken) {
+      resetSession();
+      activeToken = token;
+    }
+    if (token) pollBookings();
+  });
+
+  window.addEventListener('focus', pollBookings);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) pollBookings();
+  });
+
+  window.setInterval(pollBookings, POLL_MS);
+  window.setTimeout(pollBookings, 1200);
+})();
+</script>
+
+"""
+
+@app.middleware("http")
+async def _barber_ui_adjustments(request, call_next):
+    response = await call_next(request)
+    content_type = response.headers.get("content-type", "").lower()
+    if "text/html" not in content_type:
+        return response
+    if response.headers.get("content-encoding", "identity").lower() not in ("", "identity"):
+        return response
+
+    body = getattr(response, "body", None)
+    if body is None:
+        chunks = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk if isinstance(chunk, bytes) else chunk.encode("utf-8"))
+        body = b"".join(chunks)
+
+    html = body.decode("utf-8", errors="replace")
+    path = request.url.path.rstrip("/") or "/"
+    is_barber_page = path == "/barber" or path.startswith("/barber/")
+
+    if is_barber_page:
+        if "</head>" in html:
+            html = html.replace(
+                "</head>",
+                '<link rel="manifest" href="/barber-manifest.webmanifest">' + _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + _BARBER_PUSH_STYLE + "</head>",
+                1
+            )
+        else:
+            html = '<link rel="manifest" href="/barber-manifest.webmanifest">' + _BARBER_SCROLL_STYLE + _BARBER_NOTIFICATION_STYLE + _BARBER_PUSH_STYLE + html
+        if "</body>" in html:
+            html = html.replace("</body>", _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + _BARBER_PUSH_SCRIPT + "</body>", 1)
+        else:
+            html += _BARBER_SCROLL_SCRIPT + _BARBER_NOTIFICATION_SCRIPT + _BARBER_PUSH_SCRIPT
+    else:
+        import re as _client_pwa_html_re
+        html = _client_pwa_html_re.sub(
+            r'(<meta\s+name=["\']apple-mobile-web-app-title["\']\s+content=["\'])[^"\']*(["\']\s*/?>)',
+            lambda _match: _match.group(1) + "الحلاق حسان" + _match.group(2),
+            html,
+            count=1,
+            flags=_client_pwa_html_re.IGNORECASE,
+        )
+        if "</head>" in html:
+            html = html.replace(
+                "</head>",
+                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#D99A18"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="الحلاق حسان"><link rel="apple-touch-icon" sizes="192x192" href="/client-icon-192.png?v=black-scissors-2">' + _CLIENT_AUTH_MOBILE_STYLE + '</head>',
+                1,
+            )
+        if "</body>" in html:
+            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + _CLIENT_PWA_SCRIPT + _CLIENT_AUTH_REGISTER_SCRIPT + "</body>", 1)
+        else:
+            html += _CUSTOMER_HEADER_SCRIPT + _CLIENT_PWA_SCRIPT + _CLIENT_AUTH_REGISTER_SCRIPT
+
+    headers = {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower() not in {"content-length", "content-encoding"}
+    }
+    return _BarberUIResponse(
+        content=html,
+        status_code=response.status_code,
+        headers=headers,
+        background=getattr(response, "background", None),
+        media_type="text/html",
+    )
+
+@app.middleware("http")
+async def _barber_send_booking_push_middleware(request: _BarberRequest, call_next):
+    response = await call_next(request)
+    if request.method != "POST" or request.url.path != "/api/bookings" or response.status_code != 201:
+        return response
+
+    body = getattr(response, "body", None)
+    if body is None:
+        chunks = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk if isinstance(chunk, bytes) else chunk.encode("utf-8"))
+        body = b"".join(chunks)
+
+    try:
+        result = _barber_json.loads(body.decode("utf-8"))
+        booking = result.get("booking") if result.get("ok") else None
+        if booking:
+            if str(booking.get("status", "")).lower() == "confirmed":
+                try:
+                    queued = _schedule_client_booking_thank_you(booking)
+                    _barber_push_logger.info(
+                        "Client thank-you notification queue result: booking_id=%s queued=%s",
+                        booking.get("id"), queued,
+                    )
+                except Exception:
+                    _barber_push_logger.exception("A booking was confirmed, but its client thank-you notification could not be scheduled.")
+            booking_date = str(booking.get("booking_date", ""))
+            booking_time = str(booking.get("booking_time", ""))
+            reference = str(booking.get("ref_code", booking.get("id", "")))
+            barber_push_result = await _send_barber_push({
+                "title": "New booking · Barber Hacen",
+                "body": "A new appointment was booked for " + booking_date + " at " + booking_time + ".",
+                "url": "/barber",
+                "tag": "barber-booking-" + reference,
+                "vibrate": [300, 120, 300, 120, 650],
+            })
+            _barber_push_logger.info(
+                "New booking barber push result: booking_id=%s sent=%s total=%s configured=%s",
+                booking.get("id"), barber_push_result.get("sent", 0),
+                barber_push_result.get("total", 0), barber_push_result.get("configured", False),
+            )
+            try:
+                thank_you_result = await _send_client_booking_thank_you_now(booking)
+                _barber_push_logger.info(
+                    "Immediate booking thank-you result: booking_id=%s sent=%s total=%s configured=%s",
+                    booking.get("id"), thank_you_result.get("sent", 0),
+                    thank_you_result.get("total", 0), thank_you_result.get("configured", False),
+                )
+            except Exception:
+                _barber_push_logger.exception(
+                    "Booking was saved but immediate client thank-you push failed: booking_id=%s",
+                    booking.get("id"),
+                )
+    except Exception:
+        _barber_push_logger.exception("A new booking was saved, but its push notification could not be sent.")
+
+    headers = {
+        key: value
+        for key, value in response.headers.items()
+        if key.lower() not in {"content-length", "content-encoding", "transfer-encoding"}
+    }
+    return _BarberUIResponse(
+        content=body,
+        status_code=response.status_code,
+        headers=headers,
+        background=getattr(response, "background", None),
+        media_type=response.media_type,
+    )
