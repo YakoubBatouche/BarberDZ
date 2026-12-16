@@ -3780,6 +3780,26 @@ _CLIENT_AUTH_ARABIC_FIX_STYLE = r"""
 #client-registration-panel[dir="rtl"] .optional-tag {
   direction: rtl;
 }
+#standalone-login-form[dir="rtl"] {
+  direction: rtl !important;
+  text-align: right !important;
+}
+#standalone-login-form[dir="rtl"] .field-group,
+#standalone-login-form[dir="rtl"] .form-group,
+#standalone-login-form[dir="rtl"] .form-row,
+#standalone-login-form[dir="rtl"] label,
+#standalone-login-form[dir="rtl"] .field-label {
+  direction: rtl !important;
+  text-align: right !important;
+}
+#standalone-login-form[dir="rtl"] input:not([type="email"]) {
+  direction: rtl !important;
+  text-align: right !important;
+}
+#standalone-login-form[dir="rtl"] input[type="email"] {
+  direction: ltr !important;
+  text-align: right !important;
+}
 </style>
 """
 
@@ -3993,6 +4013,34 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
         loginSubtitle.classList.toggle('client-auth-title-tajawal', isArabic);
         loginSubtitle.dir = isArabic ? 'rtl' : 'ltr';
       }
+
+      // Localize the standalone login controls and their placeholders without
+      // altering any of the original form submit or authentication listeners.
+      loginForm.querySelectorAll('input:not([type="hidden"])').forEach((input) => {
+        const type = (input.type || '').toLowerCase();
+        const fieldIdentity = ((input.id || '') + ' ' + (input.name || '') + ' ' + (input.autocomplete || '')).toLowerCase();
+        const isPassword = type === 'password' || fieldIdentity.includes('password');
+        const isEmail = type === 'email' || fieldIdentity.includes('email');
+        const isPhone = type === 'tel' || fieldIdentity.includes('phone') || input.autocomplete === 'tel';
+        const group = input.closest('.field-group, .form-group, .form-row') || input.parentElement;
+        if (group) {
+          group.dir = isArabic ? 'rtl' : 'ltr';
+          const label = group.querySelector('label') ||
+            (input.id ? loginForm.querySelector('label[for="' + input.id + '"]') : null);
+          if (label) {
+            setText(label, isArabic ? (isPassword ? 'كلمة المرور' : isEmail ? 'البريد الإلكتروني' : isPhone ? 'رقم الهاتف' : label.textContent) :
+              (isPassword ? 'Password' : isEmail ? 'Email Address' : isPhone ? 'Phone Number' : label.textContent));
+            label.dir = isArabic ? 'rtl' : 'ltr';
+          }
+        }
+        if (isArabic) {
+          const placeholder = isPassword ? 'أدخل كلمة المرور' : isEmail ? 'أدخل بريدك الإلكتروني' : isPhone ? 'أدخل رقم هاتفك' : input.getAttribute('placeholder');
+          if (placeholder && input.getAttribute('placeholder') !== placeholder) input.setAttribute('placeholder', placeholder);
+          input.dir = isEmail ? 'ltr' : 'rtl';
+        } else {
+          input.dir = isEmail || isPhone ? 'ltr' : 'ltr';
+        }
+      });
     }
 
     if (panel) {
@@ -4021,8 +4069,11 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
         const optional = emailLabel.querySelector('.optional-tag');
         if (optional) {
           const textNode = Array.from(emailLabel.childNodes).find((node) => node.nodeType === Node.TEXT_NODE);
-          if (textNode && textNode.textContent !== t.email + ' ') textNode.textContent = t.email + ' ';
-          else emailLabel.insertBefore(document.createTextNode(t.email + ' '), optional);
+          if (textNode) {
+            if (textNode.textContent !== t.email + ' ') textNode.textContent = t.email + ' ';
+          } else {
+            emailLabel.insertBefore(document.createTextNode(t.email + ' '), optional);
+          }
           setText(optional, t.optional);
         } else {
           setText(emailLabel, t.email);
