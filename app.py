@@ -1034,6 +1034,23 @@ async def _client_push_subscribe(request: _BarberRequest):
                 locale = EXCLUDED.locale,
                 updated_at = EXCLUDED.updated_at
         """, (user["id"], endpoint, serialized, locale, now, now))
+    try:
+        with _barber_push_db.get_connection() as conn:
+            pending_rows = conn.execute("""
+                SELECT b.id, b.client_id, b.booking_date, b.booking_time, b.status
+                FROM client_push_confirmation_events e
+                JOIN bookings b ON b.id = e.booking_id
+                WHERE e.status = 'pending' AND b.client_id = ? AND b.status = 'confirmed'
+                ORDER BY e.due_at ASC
+                LIMIT 20
+            """, (user["id"],)).fetchall()
+            pending_bookings = [dict(row) for row in pending_rows]
+        for pending_booking in pending_bookings:
+            await _send_client_booking_thank_you_now(pending_booking)
+    except Exception:
+        _barber_push_logger.exception(
+            "Client push subscription saved, but queued thank-you notifications could not be retried."
+        )
     return {"ok": True, "subscribed": True}
 
 
