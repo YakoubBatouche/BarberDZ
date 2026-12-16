@@ -1293,6 +1293,198 @@ html[lang="en"] .language-current-label::before { content: "EN"; }
 _patch_loader_brand_header_and_language_dropdown()
 
 
+def _patch_barber_booking_visit_details():
+    """Add visit type and home address to barber booking cards only."""
+    import logging as _visit_patch_logging
+
+    _logger = _visit_patch_logging.getLogger("barber.booking-visit-ui")
+    _runtime_root = Path("/tmp/lumiere-barber-runtime")
+    _app_js_path = _runtime_root / "static" / "js" / "app.js"
+    _css_path = _runtime_root / "static" / "css" / "styles.css"
+
+    if not _app_js_path.is_file():
+        _logger.warning("Could not locate the barber dashboard script for visit details.")
+        return
+
+    _js = _app_js_path.read_text(encoding="utf-8")
+    try:
+        _start = _js.index("function buildBarberBookingsHtml()")
+        _end = _js.index("\nfunction bindBarberBookingsEvents()", _start)
+    except ValueError:
+        _logger.warning("Could not locate the barber booking-card renderer.")
+        return
+
+    _section = _js[_start:_end]
+    _status_vars = """      const statusLabel = {
+        confirmed: 'Confirmed',
+        cancelled_by_barber: 'Cancelled by Barber',
+        cancelled_by_client: 'Cancelled by Client',
+        completed: 'Completed',
+      }[b.status] || b.status;"""
+    _status_vars_new = _status_vars + """
+      const isHomeVisit = String(b.visit_type || 'salon').trim().toLowerCase() === 'domicile';
+      const visitAddress = String(b.visit_address || '').trim();"""
+
+    _old_badge = """            <span class="status-badge ${escapeHtml(b.status)}">${escapeHtml(statusLabel)}</span>""".replace("$", chr(36))
+    _new_badge = """            <div class="booking-badges">
+              <span class="booking-visit-badge ${isHomeVisit ? 'home-visit' : 'at-salon'}">
+                <span class="booking-visit-icon" aria-hidden="true">${isHomeVisit ? '⌂' : '✂'}</span>
+                <span>${isHomeVisit ? 'Home visit' : 'At salon'}</span>
+              </span>
+              <span class="status-badge ${escapeHtml(b.status)}">${escapeHtml(statusLabel)}</span>
+            </div>""".replace("$", chr(36))
+
+    _old_meta = """          <div class="barber-client-meta">
+            <span class="phone-highlight">${escapeHtml(b.client_phone)}</span>
+            ${b.client_email ? `<span>${escapeHtml(b.client_email)}</span>` : ''}
+          </div>
+
+          <div class="booking-services-chips">${chips}</div>""".replace("$", chr(36)).replace("`", chr(96))
+    _new_meta = """          <div class="barber-client-meta">
+            <span class="phone-highlight">${escapeHtml(b.client_phone)}</span>
+            ${b.client_email ? `<span>${escapeHtml(b.client_email)}</span>` : ''}
+          </div>
+
+          ${isHomeVisit ? `
+            <div class="booking-location-card">
+              <span class="booking-location-icon" aria-hidden="true">⌖</span>
+              <div class="booking-location-copy">
+                <span class="booking-location-label">Client address</span>
+                <span class="booking-location-value">${escapeHtml(visitAddress || 'No address provided')}</span>
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="booking-services-chips">${chips}</div>""".replace("$", chr(36)).replace("`", chr(96))
+
+    if "const isHomeVisit = String(b.visit_type || 'salon')" not in _section:
+        if _section.count(_status_vars) != 1:
+            _logger.warning("Could not safely locate the booking status data in the card renderer.")
+            return
+        _section = _section.replace(_status_vars, _status_vars_new, 1)
+
+    if _old_badge in _section:
+        _section = _section.replace(_old_badge, _new_badge, 1)
+    elif "booking-visit-badge" not in _section:
+        _logger.warning("Could not safely locate the booking status badge.")
+        return
+
+    if _old_meta in _section:
+        _section = _section.replace(_old_meta, _new_meta, 1)
+    elif "booking-location-card" not in _section:
+        _logger.warning("Could not safely locate the booking contact-details section.")
+        return
+
+    _js = _js[:_start] + _section + _js[_end:]
+    _app_js_path.write_text(_js, encoding="utf-8")
+
+    _style_marker = "/* Barber visit type and location details */"
+    if _css_path.is_file():
+        _css = _css_path.read_text(encoding="utf-8")
+        if _style_marker not in _css:
+            _css += """
+
+/* Barber visit type and location details */
+.booking-badges {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.booking-visit-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 0.72rem;
+  font-weight: 700;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.booking-visit-badge.home-visit {
+  color: #f0c27f;
+  background: rgba(229, 174, 102, 0.14);
+  border: 1px solid rgba(229, 174, 102, 0.32);
+}
+.booking-visit-badge.at-salon {
+  color: #9bd8c6;
+  background: rgba(104, 174, 154, 0.13);
+  border: 1px solid rgba(104, 174, 154, 0.28);
+}
+.booking-visit-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+.booking-location-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(229, 188, 115, 0.18);
+  border-left: 2px solid var(--gold);
+  border-radius: 11px;
+  background: rgba(229, 188, 115, 0.07);
+}
+.booking-location-icon {
+  display: inline-flex;
+  flex: 0 0 26px;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: var(--gold);
+  background: rgba(229, 188, 115, 0.12);
+  font-size: 1.05rem;
+}
+.booking-location-copy {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.booking-location-label {
+  color: var(--gold);
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.booking-location-value {
+  color: var(--text-primary);
+  font-size: 0.84rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .booking-badges {
+    width: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+  .booking-location-card {
+    padding: 9px 10px;
+  }
+}
+"""
+            _css_path.write_text(_css, encoding="utf-8")
+    _logger.info("Added home-visit/salon badges and client addresses to barber booking cards.")
+
+
+_patch_barber_booking_visit_details()
+
+
+
 from starlette.responses import Response as _BarberUIResponse
 
 import json as _barber_json
