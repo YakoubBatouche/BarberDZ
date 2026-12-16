@@ -998,13 +998,13 @@ def _patch_chair_instruction_copy_only():
     if _studio_file.is_file():
         _studio = _studio_file.read_text(encoding="utf-8")
         _old_spin_duration = "spinDuration: 2.25,"
-        _new_spin_duration = "spinDuration: 1.5,"
+        _new_spin_duration = "spinDuration: 1.8,"
         if _old_spin_duration in _studio:
             _studio = _studio.replace(_old_spin_duration, _new_spin_duration, 1)
         elif _new_spin_duration not in _studio:
             raise RuntimeError("Could not safely locate the chair spin duration.")
         _old_camera_duration = "cameraDuration: 1.8,"
-        _new_camera_duration = "cameraDuration: 1.0,"
+        _new_camera_duration = "cameraDuration: 1.4,"
         if _old_camera_duration in _studio:
             _studio = _studio.replace(_old_camera_duration, _new_camera_duration, 1)
         elif _new_camera_duration not in _studio:
