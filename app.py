@@ -1594,6 +1594,7 @@ import urllib.request as _client_push_urllib
 import urllib.error as _client_push_urllib_error
 from datetime import datetime as _client_push_datetime, timedelta as _client_push_timedelta
 from zoneinfo import ZoneInfo as _client_push_zoneinfo
+import threading as _client_push_threading
 
 def _require_client_for_push(request: _BarberRequest):
     authorization = request.headers.get("authorization", "")
@@ -1607,7 +1608,24 @@ def _require_client_for_push(request: _BarberRequest):
     return user
 
 
+_CLIENT_PUSH_SCHEMA_LOCK = _client_push_threading.Lock()
+_CLIENT_PUSH_SCHEMA_READY = False
+
+
 def _ensure_client_push_schema():
+    """Create notification tables once per warm process, retrying if setup fails."""
+    global _CLIENT_PUSH_SCHEMA_READY
+    if _CLIENT_PUSH_SCHEMA_READY:
+        return
+    with _CLIENT_PUSH_SCHEMA_LOCK:
+        if _CLIENT_PUSH_SCHEMA_READY:
+            return
+        _ensure_client_push_schema_once()
+        # Only mark ready after every schema statement has succeeded.
+        _CLIENT_PUSH_SCHEMA_READY = True
+
+
+def _ensure_client_push_schema_once():
     with _barber_push_db.get_connection() as conn:
         if _barber_push_db.is_postgres():
             conn.execute("""
