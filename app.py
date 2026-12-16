@@ -1938,6 +1938,16 @@ _CLIENT_PWA_SCRIPT = r"""
     return data;
   }
 
+  function hasCurrentApplicationServerKey(subscription, expectedKey) {
+    const currentKey = subscription && subscription.options
+      ? subscription.options.applicationServerKey
+      : null;
+    if (!currentKey) return false;
+    const currentBytes = new Uint8Array(currentKey);
+    return currentBytes.length === expectedKey.length &&
+      currentBytes.every((value, index) => value === expectedKey[index]);
+  }
+
   async function subscribeToReminders() {
     if (!token()) throw new Error("Sign in to your client account first.");
     if (!("Notification" in window) || !("serviceWorker" in navigator) ||
@@ -1948,13 +1958,19 @@ _CLIENT_PWA_SCRIPT = r"""
     const permission = await permissionPromise;
     if (permission !== "granted") throw new Error(permission === "denied" ? t().denied : t().failed);
 
-    const reg = await navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
+    await navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
+    const reg = await navigator.serviceWorker.ready;
     const keyData = await api("/api/push/public-key");
+    const expectedKey = base64UrlToBytes(keyData.public_key);
     let subscription = await reg.pushManager.getSubscription();
+    if (subscription && !hasCurrentApplicationServerKey(subscription, expectedKey)) {
+      await subscription.unsubscribe();
+      subscription = null;
+    }
     if (!subscription) {
       subscription = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: base64UrlToBytes(keyData.public_key)
+        applicationServerKey: expectedKey
       });
     }
     await api("/api/push/subscribe", {
@@ -1962,6 +1978,12 @@ _CLIENT_PWA_SCRIPT = r"""
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(Object.assign({}, subscription.toJSON(), { locale: language() }))
     });
+    const testResult = await api("/api/push/test", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}"
+    });
+    if (!testResult.sent) throw new Error("The phone subscription did not accept a test notification.");
     syncedReminderLocale = language();
     return true;
   }
@@ -1972,9 +1994,15 @@ _CLIENT_PWA_SCRIPT = r"""
         !("serviceWorker" in navigator) || !("PushManager" in window)) return;
     reminderLocaleSyncInFlight = true;
     try {
+      await navigator.serviceWorker.register("/service-worker.js", { scope: "/" });
       const reg = await navigator.serviceWorker.ready;
-      const subscription = await reg.pushManager.getSubscription();
-      if (!subscription) return;
+      const keyData = await api("/api/push/public-key");
+      const expectedKey = base64UrlToBytes(keyData.public_key);
+      let subscription = await reg.pushManager.getSubscription();
+      if (!subscription || !hasCurrentApplicationServerKey(subscription, expectedKey)) {
+        await subscribeToReminders();
+        return;
+      }
       await api("/api/push/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -2080,6 +2108,15 @@ _CLIENT_PWA_SCRIPT = r"""
       if (status.enabled) {
         await syncReminderLocale();
         return;
+      }
+      if (Notification.permission === "granted") {
+        try {
+          await subscribeToReminders();
+          showToast(t().enabled);
+          return;
+        } catch (error) {
+          showToast(error && error.message ? error.message : t().failed);
+        }
       }
       reminderPromptShownThisLaunch = true;
       showReminderOptIn();
@@ -2309,6 +2346,8 @@ _BARBER_PUSH_SCRIPT = r"""
   window.__barberBackgroundPushInstalled = true;
 
   const TOKEN_KEY = "lumiere_auth_token";
+  const PUSH_OPT_OUT_KEY = "barber_push_opt_out";
+  let autoEnableAttempted = false;
   const copy = {
     ar: {
       enable: "تفعيل تنبيهات الهاتف",
@@ -2441,6 +2480,16 @@ _BARBER_PUSH_SCRIPT = r"""
     return bytes;
   }
 
+  function hasCurrentApplicationServerKey(subscription, expectedKey) {
+    const currentKey = subscription && subscription.options
+      ? subscription.options.applicationServerKey
+      : null;
+    if (!currentKey) return false;
+    const currentBytes = new Uint8Array(currentKey);
+    return currentBytes.length === expectedKey.length &&
+      currentBytes.every((value, index) => value === expectedKey[index]);
+  }
+
   async function refreshStatus() {
     const token = readToken();
     if (!token) {
@@ -2450,10 +2499,34 @@ _BARBER_PUSH_SCRIPT = r"""
     }
     try {
       const status = await api("/api/barber/push/status");
-      enabled = status.enabled === true;
+      const registration = await navigator.serviceWorker.getRegistration("/");
+      const localSubscription = registration
+        ? await registration.pushManager.getSubscription()
+        : null;
+      enabled = status.enabled === true && Boolean(localSubscription);
       statusMessage = "";
       ensureButton();
       paintButton();
+
+      let optedOut = false;
+      try { optedOut = localStorage.getItem(PUSH_OPT_OUT_KEY) === "1"; } catch (_) {}
+      if (!enabled && !autoEnableAttempted && !optedOut &&
+          "Notification" in window && Notification.permission === "granted" &&
+          "serviceWorker" in navigator && "PushManager" in window) {
+        autoEnableAttempted = true;
+        busy = true;
+        paintButton();
+        try {
+          await enablePush();
+        } catch (error) {
+          enabled = false;
+          statusMessage = error && error.message ? error.message : currentCopy().failed;
+          showMessage(statusMessage);
+        } finally {
+          busy = false;
+          paintButton();
+        }
+      }
     } catch (_) {
       ensureButton();
     }
@@ -2479,13 +2552,18 @@ _BARBER_PUSH_SCRIPT = r"""
       return;
     }
 
-    const registration = await navigator.serviceWorker.register("/barber-sw.js", { scope: "/" });
-    await navigator.serviceWorker.ready;
+    await navigator.serviceWorker.register("/barber-sw.js", { scope: "/" });
+    const registration = await navigator.serviceWorker.ready;
     const keyResponse = await api("/api/barber/push/public-key");
-    const existing = await registration.pushManager.getSubscription();
+    const expectedKey = decodeBase64Url(keyResponse.public_key);
+    let existing = await registration.pushManager.getSubscription();
+    if (existing && !hasCurrentApplicationServerKey(existing, expectedKey)) {
+      await existing.unsubscribe();
+      existing = null;
+    }
     const subscription = existing || await registration.pushManager.subscribe({
       userVisibleOnly: true,
-      applicationServerKey: decodeBase64Url(keyResponse.public_key)
+      applicationServerKey: expectedKey
     });
 
     const saved = await api("/api/barber/push/subscribe", {
@@ -2494,12 +2572,13 @@ _BARBER_PUSH_SCRIPT = r"""
     });
     if (!saved.subscribed) throw new Error("Subscription could not be saved.");
 
+    // Do not show an enabled state until the provider accepts a real test push.
+    const testResult = await api("/api/barber/push/test", { method: "POST", body: "{}" });
+    if (!testResult.sent) throw new Error("The phone subscription did not accept a test notification.");
     enabled = true;
     statusMessage = "";
+    try { localStorage.removeItem(PUSH_OPT_OUT_KEY); } catch (_) {}
     paintButton();
-
-    // A real OS-level test notification confirms that the device subscription works.
-    await api("/api/barber/push/test", { method: "POST", body: "{}" });
     showMessage(currentCopy().success);
   }
 
@@ -2513,6 +2592,7 @@ _BARBER_PUSH_SCRIPT = r"""
     if (subscription) await subscription.unsubscribe();
     enabled = false;
     statusMessage = "";
+    try { localStorage.setItem(PUSH_OPT_OUT_KEY, "1"); } catch (_) {}
     paintButton();
     showMessage(currentCopy().disabled);
   }
@@ -2526,7 +2606,8 @@ _BARBER_PUSH_SCRIPT = r"""
       if (enabled) await disablePush();
       else await enablePush();
     } catch (error) {
-      statusMessage = currentCopy().failed;
+      enabled = false;
+      statusMessage = error && error.message ? error.message : currentCopy().failed;
       paintButton();
       showMessage(statusMessage);
     } finally {
