@@ -1320,7 +1320,7 @@ async def _barberdz_temp_data_reset(request: _BarberRequest):
         "users", "sessions", "services", "closed_days", "bookings",
         "barber_push_subscriptions", "client_push_subscriptions",
         "client_push_reminder_events", "client_push_confirmation_events",
-        "booking_cancellation_push_events",
+        "booking_cancellation_push_events", "studio_settings",
     }
     with _barber_push_db.get_connection() as conn:
         table_rows = conn.execute("""
