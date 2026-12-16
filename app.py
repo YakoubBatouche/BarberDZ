@@ -1335,12 +1335,14 @@ def _patch_barber_booking_visit_details():
             </div>""".replace("$", chr(36))
 
     _old_meta = """          <div class="barber-client-meta">
+            <strong class="barber-client-name">${escapeHtml(b.client_name || 'Client')}</strong>
             <span class="phone-highlight">${escapeHtml(b.client_phone)}</span>
             ${b.client_email ? `<span>${escapeHtml(b.client_email)}</span>` : ''}
           </div>
 
           <div class="booking-services-chips">${chips}</div>""".replace("$", chr(36)).replace("`", chr(96))
     _new_meta = """          <div class="barber-client-meta">
+            <strong class="barber-client-name">${escapeHtml(b.client_name || 'Client')}</strong>
             <span class="phone-highlight">${escapeHtml(b.client_phone)}</span>
             ${b.client_email ? `<span>${escapeHtml(b.client_email)}</span>` : ''}
           </div>
@@ -1363,11 +1365,11 @@ def _patch_barber_booking_visit_details():
             return
         _section = _section.replace(_status_vars, _status_vars_new, 1)
 
-    if _old_badge in _section:
+    if "booking-badges" not in _section:
+        if _old_badge not in _section:
+            _logger.warning("Could not safely locate the booking status badge.")
+            return
         _section = _section.replace(_old_badge, _new_badge, 1)
-    elif "booking-visit-badge" not in _section:
-        _logger.warning("Could not safely locate the booking status badge.")
-        return
 
     if _old_meta in _section:
         _section = _section.replace(_old_meta, _new_meta, 1)
