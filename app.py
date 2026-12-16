@@ -203,7 +203,7 @@ init();"""
     this.textureSizeHigh = this.quality === 'low' ? 640 : (this.quality === 'medium' ? 768 : 1024);
     this.textureSizeLow = this.quality === 'low' ? 320 : (this.quality === 'medium' ? 384 : 512);
     this.maxPixelRatio = this.quality === 'low' ? 1.0 : (this.quality === 'medium' ? 1.2 : 1.5);
-    this.frameInterval = this.quality === 'low' ? (1000 / 24) : (this.quality === 'medium' ? (1000 / 30) : (1000 / 45));
+    this.frameInterval = 1000 / 60;
     this.animationFrameId = 0;
     this.lastFrameAt = 0;
     this.pageVisible = !document.hidden;
@@ -378,6 +378,59 @@ init();"""
             _studio = _studio.replace(_dispose_old, _dispose_new, 1)
         elif _dispose_new not in _studio:
             raise RuntimeError("Could not safely clean up the 3D animation lifecycle.")
+
+        _studio3d_path.write_text(_studio, encoding="utf-8")
+
+        # Fix the old mobile cap/monitor mismatch and restore high-density rendering
+        # on capable phones. The adaptive monitor changes only framebuffer scale.
+        _studio = _studio3d_path.read_text(encoding="utf-8")
+        _render_tier_old = """    this.isLowPowerMobile = this.isMobile && (
+      (deviceMemory > 0 && deviceMemory <= 3) ||
+      (hardwareConcurrency > 0 && hardwareConcurrency <= 4)
+    );
+    this.maxPixelRatio = this.isMobile ? (this.isLowPowerMobile ? 1.0 : 1.3) : 1.65;
+    this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, this.maxPixelRatio);"""
+        _render_tier_new = """    const _saveDataMode = Boolean(navigator.connection && navigator.connection.saveData);
+    this.isLowPowerMobile = this.isMobile && (
+      _saveDataMode ||
+      (deviceMemory > 0 && deviceMemory <= 3) ||
+      (hardwareConcurrency > 0 && hardwareConcurrency <= 4)
+    );
+    this.isHighPerformanceMobile = this.isMobile && !this.isLowPowerMobile &&
+      hardwareConcurrency >= 8 && (deviceMemory === 0 || deviceMemory >= 6);
+    this.maxPixelRatio = this.isMobile
+      ? (this.isLowPowerMobile ? 1.2 : (this.isHighPerformanceMobile ? 2.0 : 1.8))
+      : 1.9;
+    this.currentPixelRatio = Math.min(window.devicePixelRatio || 1, this.maxPixelRatio);"""
+        if _render_tier_old in _studio:
+            _studio = _studio.replace(_render_tier_old, _render_tier_new, 1)
+        elif _render_tier_new not in _studio:
+            raise RuntimeError("Could not safely install the adaptive mobile render tiers.")
+
+        _texture_tiers_old = """    const leatherRes = this.isMobile ? 512 : 768;
+    const woodRes = this.isMobile ? 384 : 640;
+    const detailRes = this.isMobile ? 320 : 512;"""
+        _texture_tiers_new = """    const leatherRes = this.isMobile ? (this.isLowPowerMobile ? 512 : (this.isHighPerformanceMobile ? 1024 : 768)) : 1024;
+    const woodRes = this.isMobile ? (this.isLowPowerMobile ? 384 : (this.isHighPerformanceMobile ? 768 : 640)) : 768;
+    const detailRes = this.isMobile ? (this.isLowPowerMobile ? 320 : (this.isHighPerformanceMobile ? 640 : 512)) : 640;"""
+        if _texture_tiers_old in _studio:
+            _studio = _studio.replace(_texture_tiers_old, _texture_tiers_new, 1)
+        elif _texture_tiers_new not in _studio:
+            raise RuntimeError("Could not safely raise the chair and studio material texture tiers.")
+
+        _fps_slow_old = "if (averageFps < 43) {"
+        _fps_slow_new = "if (averageFps < (this.isLowPowerMobile ? 36 : 46)) {"
+        if _fps_slow_old in _studio:
+            _studio = _studio.replace(_fps_slow_old, _fps_slow_new, 1)
+        elif _fps_slow_new not in _studio:
+            raise RuntimeError("Could not safely align the adaptive FPS downshift threshold.")
+
+        _fps_fast_old = "} else if (averageFps > 55) {"
+        _fps_fast_new = "} else if (averageFps > (this.isLowPowerMobile ? 45 : 56)) {"
+        if _fps_fast_old in _studio:
+            _studio = _studio.replace(_fps_fast_old, _fps_fast_new, 1)
+        elif _fps_fast_new not in _studio:
+            raise RuntimeError("Could not safely align the adaptive FPS recovery threshold.")
 
         _studio3d_path.write_text(_studio, encoding="utf-8")
 
@@ -658,7 +711,160 @@ html.performance-lite .text-area {
             _logger.warning("Could not locate the customer reservation duration text for localization.")
         _app_js_path.write_text(_locale_app_js, encoding="utf-8")
 
-    _logger.info("Applied uncached barber bookings, newest-first order visibility, and live dashboard refresh.")
+    # Signal completion of the deferred studio load without changing chair or booking callbacks.
+    if _app_js_path.is_file():
+        _ready_js = _app_js_path.read_text(encoding="utf-8")
+        _ready_success_old = """      if (state.sheetOpen) studio3d.setSheetOpen(true);
+    } catch (error) {"""
+        _ready_success_new = """      if (state.sheetOpen) studio3d.setSheetOpen(true);
+      window.dispatchEvent(new Event('barber:app-ready'));
+    } catch (error) {"""
+        if _ready_success_old in _ready_js:
+            _ready_js = _ready_js.replace(_ready_success_old, _ready_success_new, 1)
+        elif _ready_success_new not in _ready_js:
+            raise RuntimeError("Could not safely add the studio-ready signal.")
+        _ready_fallback_old = """      document.querySelector('.studio-stage')?.classList.add('studio-stage-fallback');
+    }
+  };"""
+        _ready_fallback_new = """      document.querySelector('.studio-stage')?.classList.add('studio-stage-fallback');
+      window.dispatchEvent(new Event('barber:app-ready'));
+    }
+  };"""
+        if _ready_fallback_old in _ready_js:
+            _ready_js = _ready_js.replace(_ready_fallback_old, _ready_fallback_new, 1)
+        elif _ready_fallback_new not in _ready_js:
+            raise RuntimeError("Could not safely add the startup fallback-ready signal.")
+        _app_js_path.write_text(_ready_js, encoding="utf-8")
+
+    # Premium first-load cover: hide only after document assets and the deferred studio are ready.
+    _index_path = _runtime_root / "static" / "index.html"
+    if _index_path.is_file():
+        _index_html = _index_path.read_text(encoding="utf-8")
+        if 'id="barber-site-loader"' not in _index_html:
+            _loader_styles = r"""
+<style id="barber-site-loader-styles">
+html.barber-site-loading, html.barber-site-loading body { overflow: hidden !important; }
+#barber-site-loader {
+  position: fixed; inset: 0; z-index: 2147483000; display: grid; place-items: center;
+  padding: 24px; color: #f3e7d4; background:
+    radial-gradient(ellipse at 50% 42%, rgba(99, 67, 33, .22), transparent 44%),
+    linear-gradient(145deg, #101116 0%, #090a0e 58%, #07080b 100%);
+  opacity: 1; visibility: visible; pointer-events: auto;
+  transition: opacity .48s ease, visibility .48s ease;
+}
+#barber-site-loader.is-hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+#barber-site-loader .barber-loader-content {
+  display: flex; width: min(300px, 100%); flex-direction: column; align-items: center;
+  gap: 13px; text-align: center;
+}
+#barber-site-loader .barber-loader-emblem {
+  display: grid; width: 64px; height: 64px; place-items: center; border-radius: 50%;
+  border: 1px solid rgba(212, 175, 122, .62); color: #e5c18b;
+  box-shadow: 0 0 0 7px rgba(212, 175, 122, .055), 0 0 36px rgba(212, 175, 122, .16);
+  font: 500 27px/1 Georgia, serif; animation: barber-loader-breathe 1.9s ease-in-out infinite;
+}
+#barber-site-loader .barber-loader-wordmark {
+  margin-top: 6px; color: #f2e2c8; font: 600 11px/1.5 system-ui, sans-serif;
+  letter-spacing: .28em; text-indent: .28em;
+}
+#barber-site-loader .barber-loader-caption {
+  color: rgba(235, 224, 206, .62); font: 400 12px/1.5 system-ui, sans-serif;
+  letter-spacing: .06em;
+}
+#barber-site-loader .barber-loader-progress {
+  position: relative; overflow: hidden; width: 118px; height: 2px; margin-top: 13px;
+  border-radius: 8px; background: rgba(212, 175, 122, .16);
+}
+#barber-site-loader .barber-loader-progress span {
+  position: absolute; inset: 0 auto 0 -42%; width: 42%; border-radius: inherit;
+  background: linear-gradient(90deg, transparent, #d4af7a, #f3dfbd, transparent);
+  animation: barber-loader-progress 1.45s ease-in-out infinite;
+}
+@keyframes barber-loader-progress {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(340%); }
+}
+@keyframes barber-loader-breathe {
+  0%, 100% { transform: scale(.97); box-shadow: 0 0 0 7px rgba(212, 175, 122, .045), 0 0 26px rgba(212, 175, 122, .12); }
+  50% { transform: scale(1.035); box-shadow: 0 0 0 9px rgba(212, 175, 122, .07), 0 0 40px rgba(212, 175, 122, .2); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #barber-site-loader .barber-loader-emblem, #barber-site-loader .barber-loader-progress span { animation: none !important; }
+  #barber-site-loader { transition-duration: .01ms; }
+}
+</style>"""
+            _loader_markup = """
+<div id="barber-site-loader" role="status" aria-live="polite" aria-label="Preparing Barber Hacen">
+  <div class="barber-loader-content">
+    <div class="barber-loader-emblem" aria-hidden="true">B</div>
+    <div class="barber-loader-wordmark">BARBER HACEN</div>
+    <div class="barber-loader-caption">Preparing your studio</div>
+    <div class="barber-loader-progress" aria-hidden="true"><span></span></div>
+  </div>
+</div>"""
+            _loader_runtime = r"""
+<script id="barber-site-loader-runtime">
+(() => {
+  const root = document.documentElement;
+  const loader = document.getElementById('barber-site-loader');
+  if (!loader || loader.dataset.initialized === 'true') return;
+  loader.dataset.initialized = 'true';
+  root.classList.add('barber-site-loading');
+  const startedAt = performance.now();
+  let appReady = false;
+  let assetsReady = document.readyState === 'complete';
+  let fontsReady = !document.fonts || !document.fonts.ready;
+  let hidden = false;
+
+  const hide = () => {
+    if (hidden) return;
+    hidden = true;
+    const minimumDisplay = Math.max(0, 480 - (performance.now() - startedAt));
+    window.setTimeout(() => {
+      loader.classList.add('is-hidden');
+      root.classList.remove('barber-site-loading');
+      window.setTimeout(() => loader.remove(), 540);
+    }, minimumDisplay);
+  };
+  const maybeHide = () => {
+    if (appReady && assetsReady && fontsReady) hide();
+  };
+  const finishFonts = () => {
+    const fontPromise = document.fonts && document.fonts.ready
+      ? document.fonts.ready
+      : Promise.resolve();
+    Promise.race([fontPromise, new Promise(resolve => window.setTimeout(resolve, 1500))])
+      .then(() => { fontsReady = true; maybeHide(); });
+  };
+
+  window.addEventListener('barber:app-ready', () => {
+    appReady = true;
+    maybeHide();
+  }, { once: true });
+  if (!assetsReady) {
+    window.addEventListener('load', () => {
+      assetsReady = true;
+      finishFonts();
+      maybeHide();
+    }, { once: true });
+  } else {
+    finishFonts();
+  }
+  // Do not trap visitors behind the cover if an API or browser capability is unavailable.
+  window.setTimeout(hide, 8500);
+})();
+</script>"""
+            if "</head>" not in _index_html or "<body>" not in _index_html or "</body>" not in _index_html:
+                raise RuntimeError("Could not safely locate the page shell for the startup loader.")
+            _index_html = _index_html.replace("</head>", _loader_styles + "\n</head>", 1)
+            _index_html = _index_html.replace("<body>", "<body>\n" + _loader_markup, 1)
+            _body_close = _index_html.rfind("</body>")
+            _index_html = _index_html[:_body_close] + _loader_runtime + "\n" + _index_html[_body_close:]
+            _index_path.write_text(_index_html, encoding="utf-8")
+        elif 'id="barber-site-loader-runtime"' not in _index_html:
+            raise RuntimeError("The startup loader markup exists without its runtime.")
+
+    _logger.info("Applied adaptive studio rendering, startup loader, uncached bookings, and live dashboard refresh.")
 
 
 
