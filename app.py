@@ -555,6 +555,8 @@ html.performance-lite .text-area {
             ("BOOK", "RÉSERVER", "احجز"),
             ("AM", "AM", "ص"),
             ("PM", "PM", "م"),
+            ("At the salon", "Au salon", "في الصالون"),
+            ("Home visit", "Visite à domicile", "زيارة منزلية"),
         ]
         _missing_locale_phrases = [
             phrase for phrase in _locale_phrases
@@ -588,15 +590,15 @@ html.performance-lite .text-area {
     # Keep the customer reservation date/time and duration labels fully localized.
     if _app_js_path.is_file():
         _locale_app_js = _app_js_path.read_text(encoding="utf-8")
-        _datetime_old = '\${escapeHtml(formatReadableDate(b.booking_date))} at \${escapeHtml(b.booking_time)}'
-        _datetime_new = "\${escapeHtml(formatReadableDate(b.booking_date))}\${getLocale() === 'ar' ? '، الساعة ' : getLocale() === 'fr' ? ' à ' : ' at '}\${escapeHtml(b.booking_time)}"
+        _datetime_old = '${escapeHtml(formatReadableDate(b.booking_date))} at ${escapeHtml(b.booking_time)}'
+        _datetime_new = "${escapeHtml(formatReadableDate(b.booking_date))}${getLocale() === 'ar' ? '، الساعة ' : getLocale() === 'fr' ? ' à ' : ' at '}${escapeHtml(b.booking_time)}"
         if _datetime_old in _locale_app_js:
             _locale_app_js = _locale_app_js.replace(_datetime_old, _datetime_new, 1)
         elif _datetime_new not in _locale_app_js:
             _logger.warning("Could not locate the customer reservation date/time text for localization.")
 
-        _duration_old = '\${b.total_duration} min · Total'
-        _duration_new = "\${b.total_duration} \${getLocale() === 'ar' ? 'دقيقة' : 'min'} · Total"
+        _duration_old = '${b.total_duration} min · Total'
+        _duration_new = "${b.total_duration} ${getLocale() === 'ar' ? 'دقيقة' : 'min'} · Total"
         if _duration_old in _locale_app_js:
             _locale_app_js = _locale_app_js.replace(_duration_old, _duration_new, 1)
         elif _duration_new not in _locale_app_js:
