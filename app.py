@@ -3811,7 +3811,7 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
       namePlaceholder: 'أدخل اسمك الكامل',
       phonePlaceholder: 'أدخل رقم هاتفك',
       confirmPhonePlaceholder: 'أعد إدخال رقم هاتفك',
-      emailPlaceholder: 'you@example.com',
+      emailPlaceholder: 'أدخل بريدك الإلكتروني',
       passwordPlaceholder: 'أدخل كلمة المرور (4 أحرف على الأقل)',
       confirmPasswordPlaceholder: 'أعد إدخال كلمة المرور',
       back: 'لديك حساب بالفعل؟ سجّل الدخول',
@@ -3926,7 +3926,7 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
     const directText = Array.from(heading.childNodes)
       .find((node) => node.nodeType === Node.TEXT_NODE && (node.textContent || '').trim());
     if (directText) {
-      directText.textContent = value;
+      if (directText.textContent.trim() !== value) directText.textContent = value;
       return;
     }
     if (leaf) {
@@ -4021,7 +4021,7 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
         const optional = emailLabel.querySelector('.optional-tag');
         if (optional) {
           const textNode = Array.from(emailLabel.childNodes).find((node) => node.nodeType === Node.TEXT_NODE);
-          if (textNode) textNode.textContent = t.email + ' ';
+          if (textNode && textNode.textContent !== t.email + ' ') textNode.textContent = t.email + ' ';
           else emailLabel.insertBefore(document.createTextNode(t.email + ' '), optional);
           setText(optional, t.optional);
         } else {
