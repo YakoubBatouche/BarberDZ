@@ -870,6 +870,132 @@ html.barber-site-loading, html.barber-site-loading body { overflow: hidden !impo
 
 _patch_barber_booking_assets()
 
+
+def _patch_chair_instruction_copy_only():
+    """Change only the non-interactive chair instruction and remove its subtitle."""
+    import re as _chair_re
+    from pathlib import Path as _ChairPath
+
+    _static = _ChairPath("/tmp/lumiere-barber-runtime/static")
+    _index = _static / "index.html"
+    if _index.is_file():
+        _html = _index.read_text(encoding="utf-8")
+        _label_old = "<span>Reserve Your Chair</span>"
+        _label_new = "<span>Tap the chair to book!</span>"
+        if _label_old in _html:
+            _html = _html.replace(_label_old, _label_new, 1)
+        elif _label_new not in _html:
+            raise RuntimeError("Could not safely locate the existing chair instruction label.")
+
+        # Remove the standalone helper subtitle entirely, so it cannot reappear in another locale.
+        _html, _subtitle_count = _chair_re.subn(
+            r'\s*<span class="hero-subhint">.*?</span>',
+            "",
+            _html,
+            count=1,
+            flags=_chair_re.S,
+        )
+        if _subtitle_count == 0 and 'class="hero-subhint"' in _html:
+            raise RuntimeError("Could not safely remove the old chair subtitle.")
+        _index.write_text(_html, encoding="utf-8")
+
+    _i18n = _static / "js" / "i18n.js"
+    if _i18n.is_file():
+        _locale = _i18n.read_text(encoding="utf-8")
+        _old_label_phrase = "  'Reserve Your Chair': ['Réservez votre fauteuil', 'احجز كرسيك'],"
+        _new_label_phrase = "  'Tap the chair to book!': ['Touchez le fauteuil pour réserver !', 'اضغط على الكرسي للحجز!'],"
+        if _old_label_phrase in _locale:
+            _locale = _locale.replace(_old_label_phrase, _new_label_phrase, 1)
+        elif _new_label_phrase not in _locale:
+            raise RuntimeError("Could not safely update the chair instruction translations.")
+
+        _old_subtitle_phrase = "  'Click the chair to open calendar': ['Cliquez sur le fauteuil pour ouvrir le calendrier', 'اضغط على الكرسي لفتح التقويم'],\n"
+        if _old_subtitle_phrase in _locale:
+            _locale = _locale.replace(_old_subtitle_phrase, "", 1)
+        elif "'Click the chair to open calendar':" in _locale:
+            raise RuntimeError("Could not safely remove the old chair subtitle translations.")
+        _i18n.write_text(_locale, encoding="utf-8")
+
+    _css_file = _static / "css" / "styles.css"
+    if _css_file.is_file():
+        _css = _css_file.read_text(encoding="utf-8")
+        _css_marker = "/* Chair instruction copy-only visual treatment */"
+        if _css_marker not in _css:
+            _css += r"""
+
+/* Chair instruction copy-only visual treatment */
+#chair-cta-btn.chair-cta-pill {
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  min-height: 0 !important;
+  margin: 0 !important;
+  padding: 10px 8px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  color: #f0d5aa !important;
+  box-shadow: none !important;
+  font-size: clamp(13px, 1.05vw, 15px) !important;
+  font-weight: 600 !important;
+  letter-spacing: .025em !important;
+  line-height: 1.55 !important;
+  text-align: center !important;
+  text-shadow: 0 1px 12px rgba(212, 175, 122, .28) !important;
+  cursor: default !important;
+  pointer-events: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  transform: none !important;
+  transition: none !important;
+  isolation: isolate;
+}
+#chair-cta-btn.chair-cta-pill::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: -70% -26%;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(212, 175, 122, .25) 0%,
+    rgba(212, 175, 122, .11) 38%,
+    rgba(212, 175, 122, .035) 60%,
+    transparent 76%
+  );
+  filter: blur(13px);
+  opacity: .82;
+  animation: chairInstructionGoldBreath 3.3s ease-in-out infinite;
+}
+#chair-cta-btn.chair-cta-pill .pulse-dot {
+  display: none !important;
+}
+#chair-cta-btn.chair-cta-pill:hover,
+#chair-cta-btn.chair-cta-pill.is-chair-hovered {
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  transform: none !important;
+}
+@keyframes chairInstructionGoldBreath {
+  0%, 100% { opacity: .58; transform: scale(.92); }
+  50% { opacity: 1; transform: scale(1.08); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #chair-cta-btn.chair-cta-pill::before {
+    animation: none !important;
+    opacity: .82;
+  }
+}
+"""
+            _css_file.write_text(_css, encoding="utf-8")
+
+
+_patch_chair_instruction_copy_only()
+
+
 from starlette.responses import Response as _BarberUIResponse
 
 import json as _barber_json
