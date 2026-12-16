@@ -339,7 +339,7 @@ init();"""
             if "if (isOpen && this.hasCompletedChairSequence" not in _studio or "this.cinematicCameraPos" not in _studio:
                 raise RuntimeError("Could not safely pause the 3D renderer behind the booking sheet.")
             _sheet_start = _studio.find("  setSheetOpen(isOpen) {")
-            _sheet_end = _studio.find("\\n  bindEvents()", _sheet_start)
+            _sheet_end = _studio.find("\n  bindEvents()", _sheet_start)
             if _sheet_start < 0 or _sheet_end < 0:
                 raise RuntimeError("Could not locate the cinematic booking-sheet camera state.")
             _sheet_method = _studio[_sheet_start:_sheet_end]
