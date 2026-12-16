@@ -3723,6 +3723,389 @@ _CLIENT_AUTH_REGISTER_SCRIPT = r"""
 </script>
 """;
 
+
+_CLIENT_AUTH_ARABIC_FIX_STYLE = r"""
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@700;800&display=swap" rel="stylesheet">
+<style id="client-auth-arabic-presentation">
+#client-modal .client-auth-title-tajawal,
+#client-registration-panel .sheet-subtitle.client-auth-title-tajawal {
+  font-family: "Tajawal", sans-serif !important;
+  font-weight: 800 !important;
+}
+#client-registration-panel[dir="rtl"] {
+  direction: rtl !important;
+  text-align: right !important;
+}
+#client-registration-panel[dir="rtl"] .sheet-subtitle,
+#client-registration-panel[dir="rtl"] .field-group,
+#client-registration-panel[dir="rtl"] .field-label,
+#client-registration-panel[dir="rtl"] #client-registration-back,
+#client-registration-panel[dir="rtl"] #client-registration-error {
+  direction: rtl !important;
+  text-align: right !important;
+}
+#client-registration-panel[dir="rtl"] .field-label {
+  display: block !important;
+  width: 100%;
+}
+#client-registration-panel[dir="rtl"] .text-input {
+  direction: rtl !important;
+  text-align: right !important;
+}
+#client-registration-panel[dir="rtl"] #client-reg-phone,
+#client-registration-panel[dir="rtl"] #client-reg-phone-confirm,
+#client-registration-panel[dir="rtl"] #client-reg-email {
+  direction: ltr !important;
+  text-align: right !important;
+}
+#client-registration-panel .client-reg-validation {
+  display: block;
+  margin: 7px 2px 0;
+  font-size: .76rem;
+  font-weight: 700;
+  line-height: 1.55;
+  text-align: start;
+}
+#client-registration-panel .client-reg-validation[hidden] {
+  display: none !important;
+}
+#client-registration-panel .client-reg-validation.is-valid {
+  color: #76d8a0;
+}
+#client-registration-panel .client-reg-validation.is-invalid {
+  color: #ff8585;
+}
+#client-registration-panel[dir="rtl"] .optional-tag {
+  direction: rtl;
+}
+</style>
+"""
+
+
+_CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
+<script id="client-auth-arabic-presentation-script">
+(() => {
+  if (window.__clientAuthArabicPresentationInstalled) return;
+  window.__clientAuthArabicPresentationInstalled = true;
+
+  const body = document.getElementById('client-modal-body');
+  if (!body) return;
+
+  const copy = {
+    ar: {
+      switchMessage: 'جديد في الحلاق حسان؟',
+      createAccount: 'إنشاء حساب',
+      loginTitle: 'تسجيل الدخول',
+      registerTitle: 'إنشاء حساب',
+      loginSubtitle: 'سجّل الدخول برقم هاتفك لمتابعة حجوزاتك وإدارة مواعيدك.',
+      registerSubtitle: 'أنشئ حسابك لإدارة حجوزاتك ومتابعة مواعيدك بسهولة.',
+      name: 'الاسم الكامل',
+      phone: 'رقم الهاتف',
+      confirmPhone: 'تأكيد رقم الهاتف',
+      email: 'البريد الإلكتروني',
+      optional: 'اختياري',
+      password: 'كلمة المرور',
+      confirmPassword: 'تأكيد كلمة المرور',
+      namePlaceholder: 'أدخل اسمك الكامل',
+      phonePlaceholder: 'أدخل رقم هاتفك',
+      confirmPhonePlaceholder: 'أعد إدخال رقم هاتفك',
+      emailPlaceholder: 'you@example.com',
+      passwordPlaceholder: 'أدخل كلمة المرور (4 أحرف على الأقل)',
+      confirmPasswordPlaceholder: 'أعد إدخال كلمة المرور',
+      back: 'لديك حساب بالفعل؟ سجّل الدخول',
+      submitting: 'جارٍ إنشاء الحساب...',
+      phoneValid: '✓ رقم الهاتف صحيح',
+      phoneInvalid: '✕ رقم الهاتف غير صحيح. أدخل 10 أرقام تبدأ بـ 0.',
+      phonesMatch: '✓ رقما الهاتف متطابقان',
+      phonesMismatch: '✕ رقما الهاتف غير متطابقين',
+      errors: {
+        'Please enter your full name.': 'يرجى إدخال الاسم الكامل.',
+        'Enter a valid 10-digit phone number starting with 0.': 'أدخل رقم هاتف صحيحًا من 10 أرقام يبدأ بالرقم 0.',
+        'The phone numbers do not match.': 'رقما الهاتف غير متطابقين.',
+        'Please enter a valid email address.': 'يرجى إدخال بريد إلكتروني صحيح.',
+        'Your password must contain at least 4 characters.': 'يجب أن تتكون كلمة المرور من 4 أحرف على الأقل.',
+        'The passwords do not match.': 'كلمتا المرور غير متطابقتين.',
+        'Could not create your account. Please try again.': 'تعذّر إنشاء حسابك. يرجى المحاولة مرة أخرى.',
+        'Your account was created, but sign-in could not be completed. Please sign in.': 'تم إنشاء حسابك، لكن تعذّر تسجيل الدخول تلقائيًا. يرجى تسجيل الدخول.',
+        'Your browser blocked account sign-in storage. Please allow site storage and try again.': 'منع المتصفح حفظ بيانات تسجيل الدخول. اسمح بتخزين بيانات الموقع ثم حاول مجددًا.'
+      }
+    },
+    fr: {
+      switchMessage: 'Nouveau chez le coiffeur Hacen ?',
+      createAccount: 'Créer un compte',
+      loginTitle: 'Se connecter',
+      registerTitle: 'Créer un compte',
+      loginSubtitle: 'Connectez-vous avec votre numéro de téléphone pour gérer vos réservations.',
+      registerSubtitle: 'Créez votre compte pour gérer vos réservations et suivre vos rendez-vous.',
+      name: 'Nom complet',
+      phone: 'Numéro de téléphone',
+      confirmPhone: 'Confirmer le numéro de téléphone',
+      email: 'Adresse e-mail',
+      optional: 'Facultatif',
+      password: 'Mot de passe',
+      confirmPassword: 'Confirmer le mot de passe',
+      namePlaceholder: 'Saisissez votre nom complet',
+      phonePlaceholder: 'Saisissez votre numéro de téléphone',
+      confirmPhonePlaceholder: 'Saisissez à nouveau votre numéro',
+      emailPlaceholder: 'you@example.com',
+      passwordPlaceholder: '4 caractères minimum',
+      confirmPasswordPlaceholder: 'Saisissez à nouveau votre mot de passe',
+      back: 'Vous avez déjà un compte ? Se connecter',
+      submitting: 'Création du compte...',
+      phoneValid: '✓ Numéro de téléphone valide',
+      phoneInvalid: '✕ Saisissez 10 chiffres commençant par 0.',
+      phonesMatch: '✓ Les numéros correspondent',
+      phonesMismatch: '✕ Les numéros ne correspondent pas',
+      errors: {}
+    },
+    en: {
+      switchMessage: 'New to Barber Hacen?',
+      createAccount: 'Create Account',
+      loginTitle: 'Client Account & Bookings',
+      registerTitle: 'Create Account',
+      loginSubtitle: 'Sign in with your phone number to manage your bookings and appointments.',
+      registerSubtitle: 'Create your client account to manage your bookings.',
+      name: 'Full Name',
+      phone: 'Phone Number',
+      confirmPhone: 'Confirm Phone Number',
+      email: 'Email Address',
+      optional: 'Optional',
+      password: 'Password',
+      confirmPassword: 'Confirm Password',
+      namePlaceholder: 'Enter your full name',
+      phonePlaceholder: 'e.g. 0551234567',
+      confirmPhonePlaceholder: 'Re-enter your phone number',
+      emailPlaceholder: 'you@example.com',
+      passwordPlaceholder: 'At least 4 characters',
+      confirmPasswordPlaceholder: 'Re-enter your password',
+      back: 'Already have an account? Sign in',
+      submitting: 'Creating account...',
+      phoneValid: '✓ Phone number is valid',
+      phoneInvalid: '✕ Enter 10 digits starting with 0.',
+      phonesMatch: '✓ Phone numbers match',
+      phonesMismatch: '✕ Phone numbers do not match',
+      errors: {}
+    }
+  };
+
+  const getLocale = () => {
+    const lang = (document.documentElement.lang || 'en').toLowerCase();
+    return lang.startsWith('ar') ? 'ar' : lang.startsWith('fr') ? 'fr' : 'en';
+  };
+  const setText = (element, value) => {
+    if (element && element.textContent !== value) element.textContent = value;
+  };
+
+  const modal = document.getElementById('client-modal') || body.closest('[role="dialog"]') || body.parentElement;
+  const findModalHeading = () => {
+    if (!modal) return null;
+    const selector = '[data-client-auth-heading], #client-modal-title, .modal-header .modal-title, .modal-header h1, .modal-header h2, .modal-header h3, .sheet-title';
+    let heading = modal.querySelector(selector);
+    if (!heading) {
+      const header = modal.querySelector('.modal-header');
+      if (header) {
+        heading = Array.from(header.querySelectorAll('h1,h2,h3,[class*="title"]'))
+          .find((element) => !element.closest('button,a') && (element.textContent || '').trim());
+      }
+    }
+    if (heading) heading.setAttribute('data-client-auth-heading', 'true');
+    return heading;
+  };
+
+  const setHeadingText = (heading, value) => {
+    if (!heading) return;
+    const known = ['حساب العميل والحجوزات', 'Client Account & Bookings', 'Create Account', 'إنشاء حساب', 'تسجيل الدخول'];
+    const leaf = Array.from(heading.querySelectorAll('span'))
+      .find((element) => element.children.length === 0 && (element.textContent || '').trim());
+    if (leaf && known.includes(leaf.textContent.trim())) {
+      setText(leaf, value);
+      return;
+    }
+    const directText = Array.from(heading.childNodes)
+      .find((node) => node.nodeType === Node.TEXT_NODE && (node.textContent || '').trim());
+    if (directText) {
+      directText.textContent = value;
+      return;
+    }
+    if (leaf) {
+      setText(leaf, value);
+      return;
+    }
+    setText(heading, value);
+  };
+
+  const statusElement = (group, key) => {
+    let element = group.querySelector('[data-client-validation="' + key + '"]');
+    if (!element) {
+      element = document.createElement('small');
+      element.className = 'client-reg-validation';
+      element.setAttribute('data-client-validation', key);
+      element.setAttribute('aria-live', 'polite');
+      element.hidden = true;
+      group.appendChild(element);
+    }
+    return element;
+  };
+
+  const setStatus = (element, message, valid) => {
+    if (!element) return;
+    element.hidden = !message;
+    element.classList.toggle('is-valid', Boolean(message) && Boolean(valid));
+    element.classList.toggle('is-invalid', Boolean(message) && !valid);
+    setText(element, message || '');
+  };
+
+  const localizeErrors = (panel, t, locale) => {
+    const box = panel.querySelector('#client-registration-error');
+    if (!box) return;
+    box.querySelectorAll('.form-error-banner').forEach((element) => {
+      if (!element.dataset.originalClientError) {
+        element.dataset.originalClientError = (element.textContent || '').trim();
+      }
+      const original = element.dataset.originalClientError;
+      const translated = locale === 'ar' ? (t.errors[original] || original) : original;
+      setText(element, translated);
+    });
+  };
+
+  const apply = () => {
+    const locale = getLocale();
+    const t = copy[locale];
+    const isArabic = locale === 'ar';
+    const panel = body.querySelector('#client-registration-panel');
+    const loginForm = body.querySelector('#standalone-login-form');
+    const switcher = body.querySelector('.client-auth-switch');
+
+    if (switcher) {
+      switcher.dir = isArabic ? 'rtl' : 'ltr';
+      setText(switcher.querySelector('span'), t.switchMessage);
+      setText(switcher.querySelector('#client-create-account'), t.createAccount);
+    }
+
+    if (loginForm) {
+      loginForm.dir = isArabic ? 'rtl' : 'ltr';
+      const loginSubtitle = loginForm.querySelector('.sheet-subtitle') ||
+        (!panel ? body.querySelector('.sheet-subtitle') : null);
+      setText(loginSubtitle, t.loginSubtitle);
+      if (loginSubtitle) {
+        loginSubtitle.classList.toggle('client-auth-title-tajawal', isArabic);
+        loginSubtitle.dir = isArabic ? 'rtl' : 'ltr';
+      }
+    }
+
+    if (panel) {
+      panel.dir = isArabic ? 'rtl' : 'ltr';
+      const subtitle = panel.querySelector('.sheet-subtitle');
+      setText(subtitle, t.registerSubtitle);
+      if (subtitle) subtitle.classList.toggle('client-auth-title-tajawal', isArabic);
+
+      const fieldLabels = [
+        ['#client-reg-name', t.name],
+        ['#client-reg-phone', t.phone],
+        ['#client-reg-phone-confirm', t.confirmPhone],
+        ['#client-reg-password', t.password],
+        ['#client-reg-password-confirm', t.confirmPassword]
+      ];
+      fieldLabels.forEach(([inputSelector, labelText]) => {
+        const input = panel.querySelector(inputSelector);
+        const label = input && panel.querySelector('label[for="' + input.id + '"]');
+        setText(label, labelText);
+        if (label) label.dir = isArabic ? 'rtl' : 'ltr';
+      });
+
+      const emailInput = panel.querySelector('#client-reg-email');
+      const emailLabel = emailInput && panel.querySelector('label[for="client-reg-email"]');
+      if (emailLabel) {
+        const optional = emailLabel.querySelector('.optional-tag');
+        if (optional) {
+          const textNode = Array.from(emailLabel.childNodes).find((node) => node.nodeType === Node.TEXT_NODE);
+          if (textNode) textNode.textContent = t.email + ' ';
+          else emailLabel.insertBefore(document.createTextNode(t.email + ' '), optional);
+          setText(optional, t.optional);
+        } else {
+          setText(emailLabel, t.email);
+        }
+        emailLabel.dir = isArabic ? 'rtl' : 'ltr';
+      }
+
+      const placeholders = [
+        ['#client-reg-name', t.namePlaceholder],
+        ['#client-reg-phone', t.phonePlaceholder],
+        ['#client-reg-phone-confirm', t.confirmPhonePlaceholder],
+        ['#client-reg-email', t.emailPlaceholder],
+        ['#client-reg-password', t.passwordPlaceholder],
+        ['#client-reg-password-confirm', t.confirmPasswordPlaceholder]
+      ];
+      placeholders.forEach(([selector, value]) => {
+        const input = panel.querySelector(selector);
+        if (input) {
+          if (input.getAttribute('placeholder') !== value) input.setAttribute('placeholder', value);
+          input.dir = isArabic && !['#client-reg-phone', '#client-reg-phone-confirm', '#client-reg-email'].includes(selector) ? 'rtl' : 'ltr';
+        }
+      });
+
+      const submit = panel.querySelector('#client-registration-submit');
+      setText(submit, submit && submit.disabled ? t.submitting : t.createAccount);
+      setText(panel.querySelector('#client-registration-back'), t.back);
+      localizeErrors(panel, t, locale);
+
+      const phone = panel.querySelector('#client-reg-phone');
+      const confirm = panel.querySelector('#client-reg-phone-confirm');
+      if (phone && confirm) {
+        const phoneGroup = phone.closest('.field-group');
+        const confirmGroup = confirm.closest('.field-group');
+        const phoneStatus = phoneGroup && statusElement(phoneGroup, 'phone');
+        const confirmStatus = confirmGroup && statusElement(confirmGroup, 'confirm-phone');
+
+        const updateValidation = () => {
+          const phoneValue = phone.value.trim();
+          const confirmValue = confirm.value.trim();
+          const validPhone = /^0[0-9]{9}$/.test(phoneValue);
+          setStatus(
+            phoneStatus,
+            phoneValue ? (validPhone ? t.phoneValid : t.phoneInvalid) : '',
+            validPhone
+          );
+          const matches = Boolean(phoneValue && confirmValue && validPhone && phoneValue === confirmValue);
+          setStatus(
+            confirmStatus,
+            confirmValue ? (matches ? t.phonesMatch : t.phonesMismatch) : '',
+            matches
+          );
+        };
+
+        if (phone.dataset.clientValidationBound !== '1') {
+          phone.addEventListener('input', updateValidation);
+          phone.dataset.clientValidationBound = '1';
+        }
+        if (confirm.dataset.clientValidationBound !== '1') {
+          confirm.addEventListener('input', updateValidation);
+          confirm.dataset.clientValidationBound = '1';
+        }
+        updateValidation();
+      }
+    }
+
+    const heading = findModalHeading();
+    if (heading) {
+      setHeadingText(heading, panel ? t.registerTitle : t.loginTitle);
+      heading.classList.toggle('client-auth-title-tajawal', isArabic);
+      heading.dir = isArabic ? 'rtl' : 'ltr';
+    }
+  };
+
+  const observer = new MutationObserver(apply);
+  observer.observe(body, { childList: true, subtree: true, characterData: true });
+  const languageObserver = new MutationObserver(apply);
+  languageObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+  apply();
+})();
+</script>
+"""
+
+
 _CUSTOMER_HEADER_SCRIPT = r"""
 <script id="customer-hide-barber-shortcut">
 (() => {
@@ -4604,11 +4987,11 @@ async def _barber_ui_adjustments(request, call_next):
         if "</head>" in html:
             html = html.replace(
                 "</head>",
-                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#D99A18"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="الحلاق حسان"><link rel="apple-touch-icon" sizes="192x192" href="/client-icon-192.png?v=black-scissors-2">' + _CLIENT_AUTH_MOBILE_STYLE + '</head>',
+                '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#D99A18"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="الحلاق حسان"><link rel="apple-touch-icon" sizes="192x192" href="/client-icon-192.png?v=black-scissors-2">' + _CLIENT_AUTH_MOBILE_STYLE + _CLIENT_AUTH_ARABIC_FIX_STYLE + '</head>',
                 1,
             )
         if "</body>" in html:
-            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + _CLIENT_PWA_SCRIPT + _CLIENT_AUTH_REGISTER_SCRIPT + "</body>", 1)
+            html = html.replace("</body>", _CUSTOMER_HEADER_SCRIPT + _QAZA_NOTICE_SCRIPT + _CLIENT_PWA_SCRIPT + _CLIENT_AUTH_REGISTER_SCRIPT + _CLIENT_AUTH_ARABIC_FIX_SCRIPT + "</body>", 1)
         else:
             html += _CUSTOMER_HEADER_SCRIPT + _CLIENT_PWA_SCRIPT + _CLIENT_AUTH_REGISTER_SCRIPT
 
