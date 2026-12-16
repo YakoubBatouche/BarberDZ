@@ -1509,7 +1509,7 @@ def _require_barber_for_push(request: _BarberRequest):
     user = _barber_push_db.get_user_by_token(token)
     if not user:
         raise _BarberHTTPException(status_code=401, detail="Authentication required.")
-    if user.get("role") != "barber":
+    if user.get("role") not in {"barber", "admin"}:
         raise _BarberHTTPException(status_code=403, detail="Barber admin privileges required.")
     return user
 
@@ -5733,3 +5733,393 @@ async def _booking_cancellation_push_middleware(request: _BarberRequest, call_ne
             media_type=response.media_type,
         )
     return response
+
+
+# Secondary Lumiere admin role and protected customer account management.
+def _barberdz_seed_secondary_admin():
+    if getattr(module, "_barberdz_admin_seed_ready", False):
+        return
+    original_init_db = module.init_db
+    admin_email = "admin@lumiere.atelier"
+    admin_phone = "ADMIN-001"
+    admin_hash = "8847586adeb7acc210542e8b0f041830$b9aa6928f3255993e70643acaea4b79820f76d3bacc45dc827082cceb84ed1c6"
+
+    def init_db_with_admin():
+        original_init_db()
+        with _barber_push_db.get_connection() as conn:
+            existing = conn.execute(
+                "SELECT id, role FROM users WHERE lower(email) = lower(?) OR phone = ? LIMIT 1",
+                (admin_email, admin_phone),
+            ).fetchone()
+            if existing:
+                if str(existing["role"]).lower() != "admin":
+                    raise RuntimeError("Reserved admin account identifier conflicts with a non-admin user.")
+                return
+            conn.execute(
+                "INSERT INTO users (phone,email,password_hash,role,full_name,created_at) VALUES (?,?,?,'admin',?,?)",
+                (admin_phone, admin_email, admin_hash, "Lumiere Admin", _barber_datetime.now().isoformat(timespec="seconds")),
+            )
+
+    module.init_db = init_db_with_admin
+    module._barberdz_admin_seed_ready = True
+
+
+_barberdz_seed_secondary_admin()
+_barberdz_server = module.legacy_handlers
+
+
+def _barberdz_require_staff(request):
+    user = _barberdz_server.require_user(request)
+    if user.get("role") not in {"barber", "admin"}:
+        raise _barberdz_server.web.HTTPForbidden(
+            text=_barberdz_server.json.dumps({"ok": False, "error": "Staff privileges required."}),
+            content_type="application/json",
+        )
+    return user
+
+
+_barberdz_server.require_barber = _barberdz_require_staff
+
+
+def _barberdz_require_admin(request):
+    authorization = request.headers.get("authorization", "")
+    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+    token = token or request.cookies.get("lumiere_token", "")
+    user = _barber_push_db.get_user_by_token(token)
+    if not user:
+        raise _BarberHTTPException(status_code=401, detail="Authentication required.")
+    if user.get("role") != "admin":
+        raise _BarberHTTPException(status_code=403, detail="Admin privileges required.")
+    return user
+
+
+@app.post("/api/auth/staff-login")
+async def _barberdz_staff_login(request: _BarberRequest):
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    identifier = str((data or {}).get("identifier", (data or {}).get("phone", ""))).strip()
+    password = str((data or {}).get("password", ""))
+    if not identifier or not password:
+        return _BarberJSONResponse({"ok": False, "error": "Staff ID/email and password are required."}, status_code=400)
+    normalized_phone = _barber_push_db.normalize_phone(identifier)
+    with _barber_push_db.get_connection() as conn:
+        row = conn.execute(
+            "SELECT id,phone,email,password_hash,role,full_name,created_at FROM users "
+            "WHERE role IN ('barber','admin') AND (phone = ? OR lower(email) = lower(?) OR (lower(?) = 'barber' AND role = 'barber')) "
+            "ORDER BY CASE WHEN role = 'barber' THEN 0 ELSE 1 END LIMIT 1",
+            (normalized_phone, identifier, identifier),
+        ).fetchone()
+        if not row or not _barber_push_db.verify_password(password, row["password_hash"]):
+            return _BarberJSONResponse({"ok": False, "error": "Invalid staff credentials."}, status_code=401)
+        token = _barber_push_db.create_session(conn, row["id"])
+    user = {
+        "id": row["id"], "phone": row["phone"], "email": row["email"],
+        "role": row["role"], "full_name": row["full_name"], "created_at": row["created_at"],
+    }
+    response = _BarberJSONResponse({"ok": True, "token": token, "user": user})
+    response.set_cookie(
+        "lumiere_token", token, max_age=14 * 86400, path="/", samesite="Lax",
+        httponly=True,
+        secure=(_barber_os.environ.get("VERCEL") == "1" or _barber_os.environ.get("APP_ENV") == "production"),
+    )
+    return response
+
+
+@app.get("/api/admin/accounts")
+async def _barberdz_admin_list_accounts(request: _BarberRequest):
+    _barberdz_require_admin(request)
+    with _barber_push_db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT u.id,u.full_name,u.phone,u.email,u.created_at,"
+            "(SELECT COUNT(*) FROM bookings b WHERE b.client_id = u.id) AS booking_count "
+            "FROM users u WHERE u.role = 'client' ORDER BY u.created_at DESC,u.id DESC"
+        ).fetchall()
+    return _BarberJSONResponse({"ok": True, "accounts": [dict(row) for row in rows]})
+
+
+@app.delete("/api/admin/accounts/{account_id}")
+async def _barberdz_admin_delete_account(account_id: int, request: _BarberRequest):
+    _barberdz_require_admin(request)
+    if account_id <= 0:
+        raise _BarberHTTPException(status_code=400, detail="Invalid customer account.")
+    _ensure_client_push_schema()
+    _ensure_booking_cancellation_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        account = conn.execute("SELECT id,role FROM users WHERE id = ?", (account_id,)).fetchone()
+        if not account or account["role"] != "client":
+            raise _BarberHTTPException(status_code=404, detail="Customer account not found.")
+        count_row = conn.execute("SELECT COUNT(*) AS total FROM bookings WHERE client_id = ?", (account_id,)).fetchone()
+        booking_count = int(count_row["total"] or 0)
+        conn.execute("DELETE FROM client_push_reminder_events WHERE booking_id IN (SELECT id FROM bookings WHERE client_id = ?)", (account_id,))
+        conn.execute("DELETE FROM client_push_confirmation_events WHERE booking_id IN (SELECT id FROM bookings WHERE client_id = ?)", (account_id,))
+        conn.execute("DELETE FROM booking_cancellation_push_events WHERE booking_id IN (SELECT id FROM bookings WHERE client_id = ?)", (account_id,))
+        subscriptions = conn.execute("DELETE FROM client_push_subscriptions WHERE user_id = ?", (account_id,))
+        deleted_subscriptions = max(0, int(getattr(subscriptions, "rowcount", 0) or 0))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (account_id,))
+        conn.execute("DELETE FROM bookings WHERE client_id = ?", (account_id,))
+        deleted = conn.execute("DELETE FROM users WHERE id = ? AND role = 'client'", (account_id,))
+        if int(getattr(deleted, "rowcount", 0) or 0) != 1:
+            raise _BarberHTTPException(status_code=404, detail="Customer account no longer exists.")
+    return _BarberJSONResponse({
+        "ok": True, "deleted_account_id": account_id,
+        "deleted_bookings": booking_count, "deleted_subscriptions": deleted_subscriptions,
+    })
+
+
+def _patch_barber_admin_dashboard_assets():
+    root = Path("/tmp/lumiere-barber-runtime")
+    app_js_path = root / "static" / "js" / "app.js"
+    api_js_path = root / "static" / "js" / "api.js"
+    css_path = root / "static" / "css" / "styles.css"
+    if not app_js_path.is_file() or not api_js_path.is_file():
+        raise RuntimeError("Admin dashboard assets are missing.")
+    js = app_js_path.read_text(encoding="utf-8")
+
+    def replace_segment(text, start, end, old, new, label):
+        a = text.index(start)
+        b = text.index(end, a + len(start))
+        part = text[a:b]
+        if old in part:
+            if part.count(old) != 1:
+                raise RuntimeError("Ambiguous frontend patch anchor: " + label)
+            part = part.replace(old, new, 1)
+        elif new not in part:
+            raise RuntimeError("Missing frontend patch anchor: " + label)
+        return text[:a] + part + text[b:]
+
+    old_top = "  } else if (state.user && state.user.role === 'barber') {"
+    new_top = "  } else if (state.user && ['barber', 'admin'].includes(state.user.role)) {"
+    if old_top in js:
+        js = js.replace(old_top, new_top, 1)
+    elif new_top not in js:
+        raise RuntimeError("Topbar staff role branch not found.")
+
+    js = replace_segment(
+        js, "async function openBarberPortal()", "async function refreshBarberData()",
+        "if (state.user && state.user.role === 'barber') {",
+        "if (state.user && ['barber', 'admin'].includes(state.user.role)) {",
+        "staff portal open",
+    )
+    js = replace_segment(
+        js, "function renderBarberModal()", "function buildBarberBookingsHtml()",
+        "if (!state.user || state.user.role !== 'barber') {",
+        "if (!state.user || !['barber', 'admin'].includes(state.user.role)) {",
+        "staff portal render",
+    )
+
+    state_old = "  barberCalDays: [],\n};"
+    state_new = "  barberCalDays: [],\n  adminAccounts: [],\n  adminAccountsLoading: false,\n  adminAccountsError: '',\n  adminAccountsSearch: '',\n};"
+    if state_old in js:
+        js = js.replace(state_old, state_new, 1)
+    elif "adminAccountsLoading" not in js:
+        raise RuntimeError("Dashboard admin state anchor missing.")
+
+    schedule_anchor = 'data-btab="schedule">Closed Days</button>'
+    dollar = chr(36)
+    tab_expr = dollar + "{state.user.role === 'admin' ? '<button type=\"button\" class=\"barber-tab-btn ' + (state.barberTab === 'accounts' ? 'active' : '') + '\" data-btab=\"accounts\">Customer Accounts</button>' : ''}"
+    if schedule_anchor in js and 'data-btab="accounts"' not in js:
+        js = js.replace(schedule_anchor, schedule_anchor + "\n      " + tab_expr, 1)
+
+    body_old = (
+        "  } else if (state.barberTab === 'services') {\n"
+        "    bodyContent = buildBarberServicesHtml();\n"
+        "  } else {\n"
+        "    bodyContent = buildBarberScheduleHtml();\n"
+        "  }"
+    )
+    body_new = (
+        "  } else if (state.barberTab === 'services') {\n"
+        "    bodyContent = buildBarberServicesHtml();\n"
+        "  } else if (state.barberTab === 'accounts' && state.user.role === 'admin') {\n"
+        "    bodyContent = buildBarberAdminAccountsHtml();\n"
+        "  } else {\n"
+        "    bodyContent = buildBarberScheduleHtml();\n"
+        "  }"
+    )
+    if body_old in js:
+        js = js.replace(body_old, body_new, 1)
+    elif "bodyContent = buildBarberAdminAccountsHtml();" not in js:
+        raise RuntimeError("Dashboard account content branch missing.")
+
+    bind_old = (
+        "  if (state.barberTab === 'bookings') bindBarberBookingsEvents();\n"
+        "  else if (state.barberTab === 'services') bindBarberServicesEvents();\n"
+        "  else bindBarberScheduleEvents();"
+    )
+    bind_new = (
+        "  if (state.barberTab === 'bookings') bindBarberBookingsEvents();\n"
+        "  else if (state.barberTab === 'services') bindBarberServicesEvents();\n"
+        "  else if (state.barberTab === 'accounts' && state.user.role === 'admin') bindBarberAdminAccountsEvents();\n"
+        "  else bindBarberScheduleEvents();"
+    )
+    if bind_old in js:
+        js = js.replace(bind_old, bind_new, 1)
+    elif "bindBarberAdminAccountsEvents();" not in js:
+        raise RuntimeError("Dashboard account event branch missing.")
+
+    click_old = "      state.barberTab = btn.dataset.btab;\n      renderBarberModal();"
+    click_new = (
+        "      state.barberTab = btn.dataset.btab;\n"
+        "      if (state.barberTab === 'accounts' && state.user.role === 'admin') { loadBarberAdminAccounts(); return; }\n"
+        "      renderBarberModal();"
+    )
+    if click_old in js:
+        js = js.replace(click_old, click_new, 1)
+    elif "loadBarberAdminAccounts();" not in js:
+        raise RuntimeError("Dashboard accounts tab click handler missing.")
+
+    js = js.replace(
+        '<label class="field-label" for="barber-id">Barber Phone or ID</label>',
+        '<label class="field-label" for="barber-id">Barber phone, ID or admin email</label>', 1
+    )
+    js = js.replace(
+        'placeholder="Enter your barber phone or ID"',
+        'placeholder="Enter barber ID or admin email"', 1
+    )
+
+    account_js = r'''
+async function loadBarberAdminAccounts() {
+  state.adminAccountsLoading = true;
+  renderBarberModal();
+  try {
+    const result = await api.adminAccounts();
+    state.adminAccounts = Array.isArray(result.accounts) ? result.accounts : [];
+    state.adminAccountsError = '';
+  } catch (error) {
+    state.adminAccountsError = error.message || 'Could not load customer accounts.';
+  } finally {
+    state.adminAccountsLoading = false;
+    renderBarberModal();
+  }
+}
+function buildBarberAdminAccountsHtml() {
+  const accounts = Array.isArray(state.adminAccounts) ? state.adminAccounts : [];
+  const query = String(state.adminAccountsSearch || '').trim().toLowerCase();
+  const filtered = accounts.filter((a) => [a.full_name || '', a.phone || '', a.email || ''].join(' ').toLowerCase().includes(query));
+  let rows = '';
+  if (state.adminAccountsLoading) rows = '<div class="admin-accounts-empty">Loading customer accounts…</div>';
+  else if (state.adminAccountsError) rows = '<div class="admin-accounts-empty error">' + escapeHtml(state.adminAccountsError) + '</div>';
+  else if (!filtered.length) rows = '<div class="admin-accounts-empty">' + (query ? 'No matches.' : 'No customer accounts registered yet.') + '</div>';
+  else rows = filtered.map((a) => {
+    const name = String(a.full_name || 'Unnamed customer');
+    const phone = String(a.phone || 'No phone number');
+    const email = String(a.email || '');
+    const when = String(a.created_at || '').replace('T', ' ').slice(0, 16);
+    return '<article class="admin-customer-card"><div class="admin-customer-identity">' +
+      '<div class="admin-customer-avatar">' + escapeHtml(name.slice(0,1).toUpperCase()) + '</div>' +
+      '<div class="admin-customer-details"><strong class="admin-customer-name">' + escapeHtml(name) + '</strong>' +
+      '<span class="admin-customer-contact">' + escapeHtml(phone) + (email ? ' · ' + escapeHtml(email) : '') + '</span>' +
+      '<span class="admin-customer-meta">Registered ' + escapeHtml(when) + ' · ' + Number(a.booking_count || 0) + ' bookings</span></div></div>' +
+      '<button type="button" class="btn btn-danger btn-sm" data-admin-delete-account="' + Number(a.id) + '">Delete account</button></article>';
+  }).join('');
+  return '<section class="barber-admin-accounts"><div class="barber-admin-accounts-header"><div>' +
+    '<div class="admin-accounts-eyebrow">ACCOUNT MANAGEMENT</div><h3>Registered Customers</h3>' +
+    '<p>Deleting a customer removes their profile, bookings, sessions and notification history.</p></div>' +
+    '<div class="admin-accounts-total"><strong>' + accounts.length + '</strong><span>Customers</span></div></div>' +
+    '<div class="barber-admin-accounts-toolbar"><div class="search-box">' + UI_ICONS.search +
+    '<input id="barber-admin-accounts-search" class="text-input" type="search" placeholder="Search name, phone or email..." value="' + escapeHtml(state.adminAccountsSearch || '') + '"></div>' +
+    '<button type="button" class="btn btn-ghost btn-sm" data-admin-accounts-refresh>Refresh</button></div>' +
+    '<div class="barber-admin-accounts-list">' + rows + '</div>' +
+    '<p class="admin-accounts-warning">Deletion is permanent and cannot be undone.</p></section>';
+}
+function bindBarberAdminAccountsEvents() {
+  const input = document.getElementById('barber-admin-accounts-search');
+  if (input) input.addEventListener('input', (event) => {
+    state.adminAccountsSearch = event.target.value;
+    const pos = event.target.selectionStart;
+    renderBarberModal();
+    const restored = document.getElementById('barber-admin-accounts-search');
+    if (restored) { restored.focus(); restored.setSelectionRange(pos, pos); }
+  });
+  const refresh = els.barberModalBody.querySelector('[data-admin-accounts-refresh]');
+  if (refresh) refresh.addEventListener('click', loadBarberAdminAccounts);
+  els.barberModalBody.querySelectorAll('[data-admin-delete-account]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const id = Number(button.dataset.adminDeleteAccount || 0);
+      const account = state.adminAccounts.find((a) => Number(a.id) === id);
+      if (!id || !account) return;
+      const name = account.full_name || account.email || account.phone || 'this customer';
+      if (!window.confirm('Permanently delete ' + name + '? All related bookings, sessions, subscriptions and notification records will also be deleted.')) return;
+      const oldLabel = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Deleting…';
+      try {
+        const result = await api.adminDeleteAccount(id);
+        state.adminAccounts = state.adminAccounts.filter((a) => Number(a.id) !== id);
+        showToast(name + ' deleted permanently. ' + Number(result.deleted_bookings || 0) + ' bookings removed.');
+        try { await refreshBarberData(); } catch (error) { /* deletion already committed */ }
+        renderBarberModal();
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = oldLabel;
+        showToast(error.message || 'Could not delete this customer.', true);
+      }
+    });
+  });
+}
+'''
+    if "function buildBarberAdminAccountsHtml()" not in js:
+        js += "\n" + account_js
+    app_js_path.write_text(js, encoding="utf-8")
+
+    api_js = api_js_path.read_text(encoding="utf-8")
+    old_login = (
+        "  barberLogin: (payload) =>\n"
+        "    request('/api/auth/barber-login', { method: 'POST', body: JSON.stringify(payload) }),"
+    )
+    new_login = (
+        "  barberLogin: (payload) =>\n"
+        "    request('/api/auth/staff-login', { method: 'POST', body: JSON.stringify(payload) }),"
+    )
+    if old_login in api_js:
+        api_js = api_js.replace(old_login, new_login, 1)
+    elif "/api/auth/staff-login" not in api_js:
+        raise RuntimeError("Staff login API anchor missing.")
+    api_anchor = new_login
+    api_methods = api_anchor + (
+        "\n  adminAccounts: () => request('/api/admin/accounts'),"
+        "\n  adminDeleteAccount: (id) => request('/api/admin/accounts/' + encodeURIComponent(id), { method: 'DELETE' }),"
+    )
+    if "adminAccounts:" not in api_js:
+        if api_anchor not in api_js:
+            raise RuntimeError("Admin API methods insertion point missing.")
+        api_js = api_js.replace(api_anchor, api_methods, 1)
+    api_js_path.write_text(api_js, encoding="utf-8")
+
+    marker = "/* Lumiere admin customer accounts */"
+    if css_path.is_file():
+        css = css_path.read_text(encoding="utf-8")
+        if marker not in css:
+            css += r'''
+/* Lumiere admin customer accounts */
+.barber-admin-accounts{display:flex;flex-direction:column;gap:14px;min-width:0}
+.barber-admin-accounts-header{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.barber-admin-accounts-header h3{margin:4px 0 5px;font-family:var(--font-display);font-size:1.18rem}
+.barber-admin-accounts-header p{max-width:560px;margin:0;color:var(--text-secondary);font-size:.82rem;line-height:1.5}
+.admin-accounts-eyebrow{color:var(--gold);font-size:.64rem;font-weight:800;letter-spacing:.12em}
+.admin-accounts-total{display:flex;flex:0 0 auto;flex-direction:column;align-items:center;justify-content:center;min-width:76px;padding:9px 12px;border:1px solid rgba(229,188,115,.2);border-radius:12px;background:rgba(229,188,115,.07)}
+.admin-accounts-total strong{color:var(--gold);font-size:1.2rem}
+.admin-accounts-total span{color:var(--text-secondary);font-size:.64rem}
+.barber-admin-accounts-toolbar{display:flex;align-items:center;gap:9px}
+.barber-admin-accounts-toolbar .search-box{flex:1 1 auto;min-width:0}
+.barber-admin-accounts-list{display:flex;flex-direction:column;gap:8px}
+.admin-customer-card{display:flex;align-items:center;justify-content:space-between;gap:14px;min-width:0;padding:13px 14px;border:1px solid rgba(255,255,255,.08);border-radius:13px;background:rgba(20,24,34,.76)}
+.admin-customer-identity{display:flex;align-items:center;gap:11px;min-width:0}
+.admin-customer-avatar{display:flex;flex:0 0 38px;align-items:center;justify-content:center;width:38px;height:38px;border:1px solid rgba(229,188,115,.26);border-radius:12px;color:var(--gold);background:rgba(229,188,115,.1);font-weight:800}
+.admin-customer-details{display:flex;flex-direction:column;gap:3px;min-width:0}
+.admin-customer-name{color:var(--text-primary);font-size:.88rem;overflow-wrap:anywhere}
+.admin-customer-contact{color:var(--text-secondary);font-size:.76rem;overflow-wrap:anywhere}
+.admin-customer-meta{color:var(--text-muted);font-size:.68rem}
+.admin-accounts-warning{margin:0;color:var(--text-muted);font-size:.7rem;line-height:1.5}
+.admin-accounts-empty{padding:24px 14px;border:1px dashed rgba(255,255,255,.14);border-radius:12px;color:var(--text-secondary);text-align:center;font-size:.84rem}
+.admin-accounts-empty.error{color:var(--danger)}
+@media(max-width:600px){.barber-admin-accounts-header{align-items:center}.admin-customer-card{align-items:flex-start;flex-direction:column}.barber-admin-accounts-toolbar{align-items:stretch}}
+'''
+            css_path.write_text(css, encoding="utf-8")
+
+    _barber_push_logger.info("Added separate admin dashboard and customer account management.")
+
+
+_patch_barber_admin_dashboard_assets()
