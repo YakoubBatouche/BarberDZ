@@ -1221,7 +1221,7 @@ def _patch_loader_brand_header_and_language_dropdown():
 }
 .language-current-label::before { content: "عربي"; }
 body.locale-fr .language-current-label::before { content: "FR"; }
-body.locale-en .language-current-label::before { content: "EN"; }
+html[lang="en"] .language-current-label::before { content: "EN"; }
 .language-dropdown-menu {
   position: absolute;
   top: calc(100% + 8px);
