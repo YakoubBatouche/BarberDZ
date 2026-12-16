@@ -996,6 +996,284 @@ def _patch_chair_instruction_copy_only():
 _patch_chair_instruction_copy_only()
 
 
+def _patch_loader_brand_header_and_language_dropdown():
+    """Visual-only site chrome updates; preserve all existing language and booking handlers."""
+    import re as _brand_re
+    from pathlib import Path as _BrandPath
+
+    _static = _BrandPath("/tmp/lumiere-barber-runtime/static")
+    _index_path = _static / "index.html"
+    if _index_path.is_file():
+        _html = _index_path.read_text(encoding="utf-8")
+
+        # Reuse the exact white-scissors PWA icon in the loading screen.
+        _loader_old = '<div class="barber-loader-emblem" aria-hidden="true">B</div>'
+        _loader_new = '<div class="barber-loader-emblem" aria-hidden="true"><img src="/client-icon-192.png?v=black-scissors-2" alt=""></div>'
+        if _loader_old in _html:
+            _html = _html.replace(_loader_old, _loader_new, 1)
+        elif _loader_new not in _html:
+            raise RuntimeError("Could not safely locate the existing global loading emblem.")
+
+        _loader_word_old = '<div class="barber-loader-wordmark">BARBER HACEN</div>'
+        _loader_word_new = '<div class="barber-loader-wordmark" lang="ar" dir="rtl">الحلاق حسان</div>'
+        if _loader_word_old in _html:
+            _html = _html.replace(_loader_word_old, _loader_word_new, 1)
+        elif _loader_word_new not in _html:
+            raise RuntimeError("Could not safely localize the loading screen wordmark.")
+
+        _loader_caption_old = '<div class="barber-loader-caption">Preparing your studio</div>'
+        _loader_caption_new = '<div class="barber-loader-caption" lang="ar" dir="rtl">جارٍ تجهيز الاستوديو...</div>'
+        if _loader_caption_old in _html:
+            _html = _html.replace(_loader_caption_old, _loader_caption_new, 1)
+        elif _loader_caption_new not in _html:
+            raise RuntimeError("Could not safely localize the loading screen caption.")
+
+        _loader_aria_old = 'aria-label="Preparing Barber Hacen"'
+        _loader_aria_new = 'aria-label="جارٍ تحميل موقع الحلاق حسان"'
+        if _loader_aria_old in _html:
+            _html = _html.replace(_loader_aria_old, _loader_aria_new, 1)
+        elif _loader_aria_new not in _html:
+            raise RuntimeError("Could not safely localize the loading screen accessibility label.")
+
+        # Show only the Arabic one-line brand name in the header.
+        _brand_old = '<span class="brand-text"><span class="brand-name">Barber Hacen</span><span class="brand-name-ar" lang="ar" dir="rtl">الحلاق حسان</span></span>'
+        _brand_new = '<span class="brand-text"><span class="brand-name-ar" lang="ar" dir="rtl">الحلاق حسان</span></span>'
+        if _brand_old in _html:
+            _html = _html.replace(_brand_old, _brand_new, 1)
+        elif _brand_new not in _html:
+            raise RuntimeError("Could not safely reduce the header wordmark to its Arabic one-line title.")
+        _html = _html.replace(
+            'aria-label="Barber Hacen — الحلاق حسان"',
+            'aria-label="الحلاق حسان"',
+            1,
+        )
+
+        # Keep the same data-locale buttons and IDs so the existing handlers continue to work.
+        _language_pattern = _brand_re.compile(
+            r'<div class="language-switch" id="language-switch" role="group" aria-label="Select language">\s*(.*?)\s*</div>',
+            _brand_re.S,
+        )
+        _language_new = (
+            '<details class="language-switch language-dropdown" id="language-switch">'
+            '<summary aria-label="تغيير اللغة"><span class="language-current-label" aria-hidden="true"></span></summary>'
+            '<div class="language-dropdown-menu">\\1</div></details>'
+        )
+        if 'class="language-switch language-dropdown"' not in _html:
+            _html, _language_count = _language_pattern.subn(_language_new, _html, count=1)
+            if _language_count != 1:
+                raise RuntimeError("Could not safely convert the existing language choices into a dropdown.")
+
+        if 'rel="preload" as="image" href="/client-icon-192.png?v=black-scissors-2"' not in _html:
+            _preload = '<link rel="preload" as="image" href="/client-icon-192.png?v=black-scissors-2">'
+            if "</head>" not in _html:
+                raise RuntimeError("Could not safely preload the existing white-scissors app icon.")
+            _html = _html.replace("</head>", _preload + "\\n</head>", 1)
+
+        _index_path.write_text(_html, encoding="utf-8")
+
+    # Reparent the existing language dropdown into the dynamic action row.
+    # Its data-locale buttons were already wired by the original initI18n setup.
+    _app_path = _static / "js" / "app.js"
+    if _app_path.is_file():
+        _app = _app_path.read_text(encoding="utf-8")
+        _move_old = "  els.topbarActions.innerHTML = html;"
+        _move_new = """  const languageSwitch = document.getElementById('language-switch');
+  els.topbarActions.innerHTML = html;
+  if (languageSwitch) els.topbarActions.appendChild(languageSwitch);"""
+        if _move_old in _app:
+            _app = _app.replace(_move_old, _move_new, 1)
+        elif _move_new not in _app:
+            raise RuntimeError("Could not safely place the language dropdown beside the header actions.")
+        _app_path.write_text(_app, encoding="utf-8")
+
+    _css_path = _static / "css" / "styles.css"
+    if _css_path.is_file():
+        _css = _css_path.read_text(encoding="utf-8")
+        _css_marker = "/* Scissors branding, Arabic loader and inline header language dropdown */"
+        if _css_marker not in _css:
+            _css += r"""
+
+/* Scissors branding, Arabic loader and inline header language dropdown */
+
+/* Exact client-app scissors icon, kept white in the loader. */
+#barber-site-loader .barber-loader-emblem {
+  width: 76px;
+  height: 76px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 17px;
+  background: #050608;
+  box-shadow: 0 0 0 7px rgba(212, 175, 122, .055), 0 0 38px rgba(212, 175, 122, .18);
+  animation: barber-loader-breathe 1.9s ease-in-out infinite;
+}
+#barber-site-loader .barber-loader-emblem img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  filter: none;
+}
+#barber-site-loader .barber-loader-wordmark {
+  font-family: 'Alexandria', 'Noto Sans Arabic', Tahoma, Arial, sans-serif;
+  font-size: 14px;
+  letter-spacing: 0;
+  text-indent: 0;
+  direction: rtl;
+}
+#barber-site-loader .barber-loader-caption {
+  font-family: 'Alexandria', 'Noto Sans Arabic', Tahoma, Arial, sans-serif;
+  direction: rtl;
+  letter-spacing: 0;
+  font-size: 12px;
+}
+
+/* Reuse the app icon's scissors silhouette for the header, tinted warm gold. */
+.brand-emblem {
+  width: 30px !important;
+  height: 30px !important;
+  flex: 0 0 30px;
+  overflow: hidden;
+  border: 0 !important;
+  border-radius: 8px !important;
+  background: #050608;
+  color: #d4af7a;
+  box-shadow: 0 0 16px rgba(212, 175, 122, .12);
+}
+#brand-emblem-icon svg { display: none !important; }
+#brand-emblem-icon::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: center / cover no-repeat url('/client-icon-192.png?v=black-scissors-2');
+  filter: sepia(1) saturate(4.5) hue-rotate(4deg) brightness(1.1);
+}
+.brand-text {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  letter-spacing: 0 !important;
+  text-transform: none;
+}
+.brand-name-ar {
+  display: block;
+  white-space: nowrap;
+  direction: rtl;
+  font-family: 'Alexandria', 'Noto Sans Arabic', Tahoma, Arial, sans-serif;
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 700;
+  letter-spacing: 0 !important;
+}
+@media (max-width: 480px) {
+  .brand-name-ar { font-size: 12px; }
+  .brand-mark { gap: 8px; padding: 7px 11px 7px 9px; }
+}
+
+/* Native details/summary dropdown, positioned inline with Login and other actions. */
+.language-switch.language-dropdown {
+  position: relative !important;
+  top: auto !important;
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  z-index: 40 !important;
+  display: block !important;
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.language-dropdown > summary {
+  list-style: none;
+  display: inline-flex;
+  min-width: 54px;
+  height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 11px;
+  border: 1px solid rgba(212, 175, 122, .3);
+  border-radius: 999px;
+  color: #ead3af;
+  background: rgba(16, 19, 27, .78);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .22);
+  cursor: pointer;
+  font: 600 .72rem/1 'Alexandria', 'Noto Sans Arabic', Tahoma, Arial, sans-serif;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+.language-dropdown > summary::-webkit-details-marker { display: none; }
+.language-dropdown > summary::after {
+  content: "⌄";
+  color: rgba(233, 207, 168, .82);
+  font: 600 13px/1 Arial, sans-serif;
+  transform: translateY(-1px);
+}
+.language-current-label::before { content: "عربي"; }
+body.locale-fr .language-current-label::before { content: "FR"; }
+body.locale-en .language-current-label::before { content: "EN"; }
+.language-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  inset-inline-end: 0;
+  z-index: 50;
+  display: grid;
+  min-width: 126px;
+  gap: 3px;
+  padding: 6px;
+  border: 1px solid rgba(212, 175, 122, .26);
+  border-radius: 14px;
+  background: rgba(10, 12, 17, .96);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, .42), 0 0 22px rgba(212, 175, 122, .07);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.language-dropdown-menu button {
+  display: flex !important;
+  width: 100%;
+  min-width: 0 !important;
+  height: 36px !important;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 10px !important;
+  border: 0 !important;
+  border-radius: 9px !important;
+  color: rgba(238, 232, 222, .78) !important;
+  background: transparent !important;
+  text-align: start;
+  font: 500 .76rem/1.4 'Alexandria', 'Noto Sans Arabic', Tahoma, Arial, sans-serif;
+  cursor: pointer;
+}
+.language-dropdown-menu button.active {
+  color: #f1d39f !important;
+  background: rgba(212, 175, 122, .16) !important;
+}
+.language-dropdown-menu button:focus-visible,
+.language-dropdown > summary:focus-visible {
+  outline: 2px solid #d4af7a;
+  outline-offset: 3px;
+}
+@media (max-width: 480px) {
+  .language-dropdown > summary { min-width: 48px; height: 36px; padding: 0 9px; }
+  .language-dropdown-menu { min-width: 116px; }
+}
+"""
+            _css_path.write_text(_css, encoding="utf-8")
+
+
+_patch_loader_brand_header_and_language_dropdown()
+
+
 from starlette.responses import Response as _BarberUIResponse
 
 import json as _barber_json
