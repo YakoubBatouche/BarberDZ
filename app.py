@@ -4028,17 +4028,26 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
           const label = group.querySelector('label') ||
             (input.id ? loginForm.querySelector('label[for="' + input.id + '"]') : null);
           if (label) {
-            setText(label, isArabic ? (isPassword ? 'كلمة المرور' : isEmail ? 'البريد الإلكتروني' : isPhone ? 'رقم الهاتف' : label.textContent) :
-              (isPassword ? 'Password' : isEmail ? 'Email Address' : isPhone ? 'Phone Number' : label.textContent));
+            if (label.dataset.clientAuthOriginalText === undefined) {
+              label.dataset.clientAuthOriginalText = (label.textContent || '').trim();
+            }
+            const originalLabel = label.dataset.clientAuthOriginalText;
+            const arabicLabel = isPassword ? 'كلمة المرور' : isEmail ? 'البريد الإلكتروني' : isPhone ? 'رقم الهاتف' : originalLabel;
+            setText(label, isArabic ? arabicLabel : originalLabel);
             label.dir = isArabic ? 'rtl' : 'ltr';
           }
         }
+        if (input.dataset.clientAuthOriginalPlaceholder === undefined) {
+          input.dataset.clientAuthOriginalPlaceholder = input.getAttribute('placeholder') || '';
+        }
         if (isArabic) {
-          const placeholder = isPassword ? 'أدخل كلمة المرور' : isEmail ? 'أدخل بريدك الإلكتروني' : isPhone ? 'أدخل رقم هاتفك' : input.getAttribute('placeholder');
+          const placeholder = isPassword ? 'أدخل كلمة المرور' : isEmail ? 'أدخل بريدك الإلكتروني' : isPhone ? 'أدخل رقم هاتفك' : input.dataset.clientAuthOriginalPlaceholder;
           if (placeholder && input.getAttribute('placeholder') !== placeholder) input.setAttribute('placeholder', placeholder);
           input.dir = isEmail ? 'ltr' : 'rtl';
         } else {
-          input.dir = isEmail || isPhone ? 'ltr' : 'ltr';
+          const originalPlaceholder = input.dataset.clientAuthOriginalPlaceholder;
+          if (input.getAttribute('placeholder') !== originalPlaceholder) input.setAttribute('placeholder', originalPlaceholder);
+          input.dir = 'ltr';
         }
       });
     }
