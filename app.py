@@ -870,9 +870,6 @@ html.barber-site-loading, html.barber-site-loading body { overflow: hidden !impo
 
 _patch_barber_booking_assets()
 
-from barber_cape_patch import patch_barber_cape_visual_only as _patch_barber_cape_visual_only
-_patch_barber_cape_visual_only()
-
 
 def _patch_chair_instruction_copy_only():
     """Change only the non-interactive chair instruction and remove its subtitle."""
