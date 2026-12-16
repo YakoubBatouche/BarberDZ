@@ -992,6 +992,25 @@ def _patch_chair_instruction_copy_only():
 """
             _css_file.write_text(_css, encoding="utf-8")
 
+    # Keep the same cinematic chair animation, but reduce the wait before the
+    # booking sheet/notice is presented after the animation completes.
+    _studio_file = _static / "js" / "studio3d.js"
+    if _studio_file.is_file():
+        _studio = _studio_file.read_text(encoding="utf-8")
+        _old_spin_duration = "spinDuration: 2.25,"
+        _new_spin_duration = "spinDuration: 1.5,"
+        if _old_spin_duration in _studio:
+            _studio = _studio.replace(_old_spin_duration, _new_spin_duration, 1)
+        elif _new_spin_duration not in _studio:
+            raise RuntimeError("Could not safely locate the chair spin duration.")
+        _old_camera_duration = "cameraDuration: 1.8,"
+        _new_camera_duration = "cameraDuration: 1.0,"
+        if _old_camera_duration in _studio:
+            _studio = _studio.replace(_old_camera_duration, _new_camera_duration, 1)
+        elif _new_camera_duration not in _studio:
+            raise RuntimeError("Could not safely locate the chair camera duration.")
+        _studio_file.write_text(_studio, encoding="utf-8")
+
 
 _patch_chair_instruction_copy_only()
 
@@ -3734,6 +3753,13 @@ _CLIENT_AUTH_ARABIC_FIX_STYLE = r"""
   font-family: "Tajawal", sans-serif !important;
   font-weight: 800 !important;
 }
+/* Booking-process step titles use Tajawal Bold; labels and body copy keep their existing typeface. */
+html[lang="ar"] .sheet-title,
+body.locale-ar .sheet-title {
+  font-family: "Tajawal", sans-serif !important;
+  font-weight: 800 !important;
+  letter-spacing: 0 !important;
+}
 #client-registration-panel[dir="rtl"] {
   direction: rtl !important;
   text-align: right !important;
@@ -3840,6 +3866,10 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
       phoneInvalid: '✕ رقم الهاتف غير صحيح. أدخل 10 أرقام تبدأ بـ 0.',
       phonesMatch: '✓ رقما الهاتف متطابقان',
       phonesMismatch: '✕ رقما الهاتف غير متطابقين',
+      passwordValid: '✓ كلمة المرور صحيحة',
+      passwordInvalid: '✕ يجب أن تتكون كلمة المرور من 4 أحرف على الأقل.',
+      passwordsMatch: '✓ كلمتا المرور متطابقتان',
+      passwordsMismatch: '✕ كلمتا المرور غير متطابقتين',
       errors: {
         'Please enter your full name.': 'يرجى إدخال الاسم الكامل.',
         'Enter a valid 10-digit phone number starting with 0.': 'أدخل رقم هاتف صحيحًا من 10 أرقام يبدأ بالرقم 0.',
@@ -3878,6 +3908,10 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
       phoneInvalid: '✕ Saisissez 10 chiffres commençant par 0.',
       phonesMatch: '✓ Les numéros correspondent',
       phonesMismatch: '✕ Les numéros ne correspondent pas',
+      passwordValid: '✓ Mot de passe valide',
+      passwordInvalid: '✕ Le mot de passe doit contenir au moins 4 caractères.',
+      passwordsMatch: '✓ Les mots de passe correspondent',
+      passwordsMismatch: '✕ Les mots de passe ne correspondent pas',
       errors: {}
     },
     en: {
@@ -3906,6 +3940,10 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
       phoneInvalid: '✕ Enter 10 digits starting with 0.',
       phonesMatch: '✓ Phone numbers match',
       phonesMismatch: '✕ Phone numbers do not match',
+      passwordValid: '✓ Password is valid',
+      passwordInvalid: '✕ Password must contain at least 4 characters.',
+      passwordsMatch: '✓ Passwords match',
+      passwordsMismatch: '✕ Passwords do not match',
       errors: {}
     }
   };
@@ -4146,6 +4184,44 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
         }
         updateValidation();
       }
+
+      const passwordInput = panel.querySelector('#client-reg-password');
+      const passwordConfirmInput = panel.querySelector('#client-reg-password-confirm');
+      if (passwordInput && passwordConfirmInput) {
+        const passwordGroup = passwordInput.closest('.field-group');
+        const passwordConfirmGroup = passwordConfirmInput.closest('.field-group');
+        const passwordStatus = passwordGroup && statusElement(passwordGroup, 'password');
+        const passwordConfirmStatus = passwordConfirmGroup && statusElement(passwordConfirmGroup, 'confirm-password');
+
+        const updatePasswordValidation = () => {
+          const passwordValue = passwordInput.value;
+          const confirmValue = passwordConfirmInput.value;
+          const validPassword = passwordValue.length >= 4;
+
+          setStatus(
+            passwordStatus,
+            passwordValue ? (validPassword ? t.passwordValid : t.passwordInvalid) : '',
+            validPassword
+          );
+
+          const passwordsMatch = Boolean(confirmValue && validPassword && passwordValue === confirmValue);
+          setStatus(
+            passwordConfirmStatus,
+            confirmValue ? (passwordsMatch ? t.passwordsMatch : t.passwordsMismatch) : '',
+            passwordsMatch
+          );
+        };
+
+        if (passwordInput.dataset.clientPasswordValidationBound !== '1') {
+          passwordInput.addEventListener('input', updatePasswordValidation);
+          passwordInput.dataset.clientPasswordValidationBound = '1';
+        }
+        if (passwordConfirmInput.dataset.clientPasswordValidationBound !== '1') {
+          passwordConfirmInput.addEventListener('input', updatePasswordValidation);
+          passwordConfirmInput.dataset.clientPasswordValidationBound = '1';
+        }
+        updatePasswordValidation();
+      }
     }
 
     const heading = findModalHeading();
@@ -4245,6 +4321,7 @@ _QAZA_NOTICE_SCRIPT = r"""
 }
 @keyframes qazaWarningCardIn { to { transform: translateY(0) scale(1); } }
 #qaza-warning-close {
+  display: none !important;
   position: absolute;
   top: 12px;
   right: 12px;
