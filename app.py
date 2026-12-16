@@ -2517,9 +2517,17 @@ _BARBER_PUSH_SCRIPT = r"""
     try {
       const status = await api("/api/barber/push/status");
       const registration = await navigator.serviceWorker.getRegistration("/");
-      const localSubscription = registration
+      let localSubscription = registration
         ? await registration.pushManager.getSubscription()
         : null;
+      if (status.enabled && localSubscription) {
+        const keyResponse = await api("/api/barber/push/public-key");
+        const expectedKey = decodeBase64Url(keyResponse.public_key);
+        if (!hasCurrentApplicationServerKey(localSubscription, expectedKey)) {
+          await localSubscription.unsubscribe();
+          localSubscription = null;
+        }
+      }
       enabled = status.enabled === true && Boolean(localSubscription);
       statusMessage = "";
       ensureButton();
