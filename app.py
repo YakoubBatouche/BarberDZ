@@ -570,6 +570,7 @@ def _ensure_barber_push_schema():
 async def _send_barber_push(payload):
     public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
     private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    private_key = private_key.replace("\\n", "\n")
     if not public_key or not private_key:
         _barber_push_logger.error("Push delivery is not configured: missing VAPID environment.")
         return {"sent": 0, "total": 0, "configured": False}
@@ -586,6 +587,7 @@ async def _send_barber_push(payload):
         return {"sent": 0, "total": 0, "configured": True}
 
     if not subscriptions:
+        _barber_push_logger.warning("Barber push is configured but has no saved phone subscriptions.")
         return {"sent": 0, "total": 0, "configured": True}
 
     try:
@@ -646,6 +648,10 @@ async def _send_barber_push(payload):
             except Exception:
                 pass
 
+    _barber_push_logger.info(
+        "Barber push delivery summary: sent=%s total=%s",
+        sent, len(subscriptions),
+    )
     return {"sent": sent, "total": len(subscriptions), "configured": True}
 
 
@@ -1054,6 +1060,32 @@ async def _client_push_unsubscribe(request: _BarberRequest):
     return {"ok": True, "unsubscribed": True}
 
 
+@app.post("/api/push/test")
+async def _client_push_test(request: _BarberRequest):
+    user = _require_client_for_push(request)
+    result = await _send_client_push_to_user(
+        user["id"],
+        {
+            "title": "BarberDZ · Notifications enabled",
+            "body": "Your phone is ready to receive booking confirmations and reminders.",
+            "url": "/",
+            "tag": "barberdz-client-push-test",
+            "event": "push_test",
+        },
+    )
+    if not result["configured"]:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "Push delivery is not configured on the server."},
+            status_code=503,
+        )
+    if result["sent"] < 1:
+        return _BarberJSONResponse(
+            {"ok": False, "error": "No active phone subscription could receive the test notification. Please enable reminders again."},
+            status_code=409,
+        )
+    return {"ok": True, "sent": result["sent"]}
+
+
 def _client_push_parse_appointment(row, tz):
     booking_date = str(row["booking_date"])
     booking_time = str(row["booking_time"]).strip()
@@ -1075,8 +1107,8 @@ def _client_push_parse_appointment(row, tz):
 
 
 async def _client_push_send_subscription(subscription, payload, private_key_path):
-    from pywebpush import webpush_async, WebPushException
     try:
+        from pywebpush import webpush_async, WebPushException
         await webpush_async(
             subscription_info=subscription,
             data=_barber_json.dumps(payload, ensure_ascii=False),
@@ -1090,12 +1122,85 @@ async def _client_push_send_subscription(subscription, payload, private_key_path
             timeout=12,
         )
         return True, False
-    except WebPushException as exc:
+    except Exception as exc:
         status = getattr(exc, "status_code", None)
+        if status is not None:
+            _barber_push_logger.warning(
+                "Client push provider rejected a notification (status %s).", status
+            )
+        else:
+            _barber_push_logger.exception("A client reservation push could not be delivered.")
         return False, status in (404, 410)
+
+
+async def _send_client_push_to_user(user_id, payload):
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    private_key = private_key.replace("\\n", "\n")
+    if not public_key or not private_key:
+        _barber_push_logger.error("Client push delivery is not configured: missing VAPID environment.")
+        return {"configured": False, "sent": 0, "total": 0}
+
+    try:
+        _ensure_client_push_schema()
+        with _barber_push_db.get_connection() as conn:
+            rows = conn.execute(
+                "SELECT id, subscription_json FROM client_push_subscriptions WHERE user_id = ? ORDER BY id ASC",
+                (user_id,),
+            ).fetchall()
+        subscriptions = [dict(row) for row in rows]
     except Exception:
-        _barber_push_logger.exception("A client reservation reminder could not be delivered.")
-        return False, False
+        _barber_push_logger.exception("Could not load client push subscriptions.")
+        return {"configured": True, "sent": 0, "total": 0}
+
+    if not subscriptions:
+        _barber_push_logger.warning(
+            "Client push is configured but user_id=%s has no saved phone subscriptions.", user_id
+        )
+        return {"configured": True, "sent": 0, "total": 0}
+
+    sent = 0
+    private_key_path = None
+    try:
+        with _barber_tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".pem", prefix="client-vapid-", delete=False
+        ) as key_file:
+            key_file.write(private_key)
+            key_file.flush()
+            private_key_path = key_file.name
+        try:
+            _barber_os.chmod(private_key_path, 0o600)
+        except Exception:
+            pass
+
+        for row in subscriptions:
+            try:
+                subscription = _barber_json.loads(row["subscription_json"])
+            except Exception:
+                _barber_push_logger.warning(
+                    "A client push subscription row could not be parsed (id=%s).", row["id"]
+                )
+                continue
+            ok, is_expired = await _client_push_send_subscription(subscription, payload, private_key_path)
+            if ok:
+                sent += 1
+            if is_expired:
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute("DELETE FROM client_push_subscriptions WHERE id = ?", (row["id"],))
+    except Exception:
+        _barber_push_logger.exception("Client push test delivery failed before completing.")
+    finally:
+        if private_key_path:
+            try:
+                _barber_os.unlink(private_key_path)
+            except Exception:
+                pass
+
+    _barber_push_logger.info(
+        "Client push delivery summary: user_id=%s sent=%s total=%s",
+        user_id, sent, len(subscriptions),
+    )
+    return {"configured": True, "sent": sent, "total": len(subscriptions)}
 
 
 async def _dispatch_client_booking_thank_you(now, private_key_path):
@@ -1209,6 +1314,116 @@ async def _dispatch_client_booking_thank_you(now, private_key_path):
             delivered_events += 1
 
     return delivered_events
+
+
+async def _send_client_booking_thank_you_now(booking):
+    if not isinstance(booking, dict) or str(booking.get("status", "")).lower() != "confirmed":
+        return {"sent": 0, "total": 0, "configured": True}
+    booking_id = booking.get("id")
+    client_id = booking.get("client_id")
+    if not booking_id:
+        _barber_push_logger.warning("Immediate thank-you push skipped: booking id missing.")
+        return {"sent": 0, "total": 0, "configured": True}
+
+    _ensure_client_push_schema()
+    if not client_id:
+        with _barber_push_db.get_connection() as conn:
+            saved_booking = conn.execute(
+                "SELECT client_id, booking_date, booking_time, status FROM bookings WHERE id = ?",
+                (booking_id,),
+            ).fetchone()
+        if saved_booking:
+            saved_booking = dict(saved_booking)
+            client_id = saved_booking.get("client_id")
+            booking = dict(booking, **saved_booking)
+    if not client_id:
+        _barber_push_logger.warning("Immediate thank-you push skipped: client id missing for booking_id=%s.", booking_id)
+        return {"sent": 0, "total": 0, "configured": True}
+
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    private_key = private_key.replace("\\n", "\n")
+    if not public_key or not private_key:
+        _barber_push_logger.error("Immediate thank-you push is not configured: missing VAPID environment.")
+        return {"sent": 0, "total": 0, "configured": False}
+
+    with _barber_push_db.get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, subscription_json, locale FROM client_push_subscriptions WHERE user_id = ? ORDER BY id ASC",
+            (client_id,),
+        ).fetchall()
+        subscriptions = [dict(row) for row in rows]
+    if not subscriptions:
+        _barber_push_logger.warning(
+            "Immediate thank-you push has no saved client subscription: booking_id=%s client_id=%s",
+            booking_id, client_id,
+        )
+        return {"sent": 0, "total": 0, "configured": True}
+
+    sent = 0
+    private_key_path = None
+    now_iso = _client_push_datetime.now(
+        tz=_client_push_zoneinfo("Africa/Algiers")
+    ).isoformat(timespec="seconds")
+    try:
+        with _barber_tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".pem", prefix="client-vapid-", delete=False
+        ) as key_file:
+            key_file.write(private_key)
+            key_file.flush()
+            private_key_path = key_file.name
+        try:
+            _barber_os.chmod(private_key_path, 0o600)
+        except Exception:
+            pass
+
+        for row in subscriptions:
+            try:
+                subscription = _barber_json.loads(row["subscription_json"])
+            except Exception:
+                continue
+            locale = _client_push_locale(row.get("locale", "ar"))
+            appointment_label = _client_push_appointment_label(
+                booking.get("booking_date"), booking.get("booking_time"), locale
+            )
+            copy = _client_push_copy("thank_you", appointment_label, locale)
+            ok, is_expired = await _client_push_send_subscription(
+                subscription,
+                {
+                    "title": copy["title"],
+                    "body": copy["body"],
+                    "url": "/",
+                    "tag": "barberdz-booking-thank-you-" + str(booking_id),
+                    "booking_id": booking_id,
+                    "event": "booking_thank_you",
+                },
+                private_key_path,
+            )
+            if ok:
+                sent += 1
+            if is_expired:
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute("DELETE FROM client_push_subscriptions WHERE id = ?", (row["id"],))
+    except Exception:
+        _barber_push_logger.exception("Immediate booking thank-you push failed: booking_id=%s", booking_id)
+    finally:
+        if private_key_path:
+            try:
+                _barber_os.unlink(private_key_path)
+            except Exception:
+                pass
+
+    if sent:
+        with _barber_push_db.get_connection() as conn:
+            conn.execute(
+                "UPDATE client_push_confirmation_events SET status = 'sent', sent_at = ?, claimed_at = NULL WHERE booking_id = ?",
+                (now_iso, booking_id),
+            )
+    _barber_push_logger.info(
+        "Immediate booking thank-you push result: booking_id=%s sent=%s total=%s",
+        booking_id, sent, len(subscriptions),
+    )
+    return {"sent": sent, "total": len(subscriptions), "configured": True}
 
 
 async def _dispatch_client_booking_reminders():
@@ -3530,13 +3745,30 @@ async def _barber_send_booking_push_middleware(request: _BarberRequest, call_nex
             booking_date = str(booking.get("booking_date", ""))
             booking_time = str(booking.get("booking_time", ""))
             reference = str(booking.get("ref_code", booking.get("id", "")))
-            await _send_barber_push({
+            barber_push_result = await _send_barber_push({
                 "title": "New booking · Barber Hacen",
                 "body": "A new appointment was booked for " + booking_date + " at " + booking_time + ".",
                 "url": "/barber",
                 "tag": "barber-booking-" + reference,
                 "vibrate": [300, 120, 300, 120, 650],
             })
+            _barber_push_logger.info(
+                "New booking barber push result: booking_id=%s sent=%s total=%s configured=%s",
+                booking.get("id"), barber_push_result.get("sent", 0),
+                barber_push_result.get("total", 0), barber_push_result.get("configured", False),
+            )
+            try:
+                thank_you_result = await _send_client_booking_thank_you_now(booking)
+                _barber_push_logger.info(
+                    "Immediate booking thank-you result: booking_id=%s sent=%s total=%s configured=%s",
+                    booking.get("id"), thank_you_result.get("sent", 0),
+                    thank_you_result.get("total", 0), thank_you_result.get("configured", False),
+                )
+            except Exception:
+                _barber_push_logger.exception(
+                    "Booking was saved but immediate client thank-you push failed: booking_id=%s",
+                    booking.get("id"),
+                )
     except Exception:
         _barber_push_logger.exception("A new booking was saved, but its push notification could not be sent.")
 
