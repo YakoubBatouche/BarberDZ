@@ -567,12 +567,45 @@ def _ensure_barber_push_schema():
         """)
 
 
+def _barber_vapid_key_pair_matches(public_key, private_key):
+    """Validate that the configured public and private VAPID keys belong together."""
+    try:
+        from cryptography.hazmat.primitives import serialization as _vapid_serialization
+        from cryptography.hazmat.primitives.asymmetric import ec as _vapid_ec
+        from cryptography.hazmat.primitives.serialization import Encoding as _VapidEncoding
+        from cryptography.hazmat.primitives.serialization import PublicFormat as _VapidPublicFormat
+
+        private_object = _vapid_serialization.load_pem_private_key(
+            private_key.encode("utf-8"), password=None
+        )
+        if not isinstance(private_object, _vapid_ec.EllipticCurvePrivateKey):
+            _barber_push_logger.error("VAPID private key is not an EC private key.")
+            return False
+        if not isinstance(private_object.curve, _vapid_ec.SECP256R1):
+            _barber_push_logger.error("VAPID private key is not on the P-256 curve.")
+            return False
+        derived_public = private_object.public_key().public_bytes(
+            _VapidEncoding.X962, _VapidPublicFormat.UncompressedPoint
+        )
+        padded_public = public_key + "=" * ((4 - len(public_key) % 4) % 4)
+        configured_public = base64.urlsafe_b64decode(padded_public.encode("ascii"))
+        matches = derived_public == configured_public
+        if not matches:
+            _barber_push_logger.error("VAPID public and private keys do not form a matching pair.")
+        return matches
+    except Exception:
+        _barber_push_logger.exception("Could not validate the configured VAPID key pair.")
+        return False
+
+
 async def _send_barber_push(payload):
     public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
     private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
     private_key = private_key.replace("\\n", "\n")
     if not public_key or not private_key:
         _barber_push_logger.error("Push delivery is not configured: missing VAPID environment.")
+        return {"sent": 0, "total": 0, "configured": False}
+    if not _barber_vapid_key_pair_matches(public_key, private_key):
         return {"sent": 0, "total": 0, "configured": False}
 
     try:
@@ -1157,6 +1190,8 @@ async def _send_client_push_to_user(user_id, payload):
     if not public_key or not private_key:
         _barber_push_logger.error("Client push delivery is not configured: missing VAPID environment.")
         return {"configured": False, "sent": 0, "total": 0}
+    if not _barber_vapid_key_pair_matches(public_key, private_key):
+        return {"configured": False, "sent": 0, "total": 0}
 
     try:
         _ensure_client_push_schema()
@@ -1363,6 +1398,8 @@ async def _send_client_booking_thank_you_now(booking):
     if not public_key or not private_key:
         _barber_push_logger.error("Immediate thank-you push is not configured: missing VAPID environment.")
         return {"sent": 0, "total": 0, "configured": False}
+    if not _barber_vapid_key_pair_matches(public_key, private_key):
+        return {"sent": 0, "total": 0, "configured": False}
 
     with _barber_push_db.get_connection() as conn:
         rows = conn.execute(
@@ -1448,6 +1485,8 @@ async def _dispatch_client_booking_reminders():
     private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
     if not public_key or not private_key:
         return {"ok": False, "error": "Push delivery is not configured.", "sent": 0}
+    if not _barber_vapid_key_pair_matches(public_key, private_key):
+        return {"ok": False, "error": "The configured push keys do not match.", "sent": 0}
     try:
         from pywebpush import webpush_async, WebPushException
     except Exception:
