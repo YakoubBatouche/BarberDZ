@@ -2476,11 +2476,13 @@ self.addEventListener("push", (event) => {
   const title = payload.title || "BarberDZ reservation reminder";
   const options = {
     body: payload.body || "You have an upcoming appointment.",
-    icon: "/client-icon-192.png?v=black-scissors-2",
-    badge: "/client-icon-192.png?v=black-scissors-2",
+    icon: payload.icon || "/client-icon-192.png?v=black-scissors-2",
+    badge: payload.badge || payload.icon || "/client-icon-192.png?v=black-scissors-2",
     tag: payload.tag || ("barberdz-" + Date.now()),
-    renotify: false,
-    data: { url: payload.url || "/" }
+    renotify: payload.renotify === true,
+    requireInteraction: payload.requireInteraction === true,
+    vibrate: Array.isArray(payload.vibrate) ? payload.vibrate : undefined,
+    data: { url: payload.url || "/", bookingId: payload.booking_id || null }
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
@@ -3036,8 +3038,8 @@ self.addEventListener("push", (event) => {
   const title = payload.title || "New booking · Barber Hacen";
   const options = {
     body: payload.body || "A new appointment has just been booked.",
-    icon: "/barber-icon.svg",
-    badge: "/barber-icon.svg",
+    icon: payload.icon || "/barber-icon.svg",
+    badge: payload.badge || payload.icon || "/barber-icon.svg",
     tag: payload.tag || ("barber-booking-" + Date.now()),
     renotify: true,
     requireInteraction: true,
@@ -3514,8 +3516,8 @@ self.addEventListener("push", (event) => {
   const title = payload.title || "New booking · Barber Hacen";
   event.waitUntil(self.registration.showNotification(title, {
     body: payload.body || "A new appointment has just been booked.",
-    icon: "/barber-icon.svg",
-    badge: "/barber-icon.svg",
+    icon: payload.icon || "/barber-icon.svg",
+    badge: payload.badge || payload.icon || "/barber-icon.svg",
     tag: payload.tag || ("barber-booking-" + Date.now()),
     renotify: true,
     requireInteraction: true,
@@ -5213,3 +5215,309 @@ async def _barber_send_booking_push_middleware(request: _BarberRequest, call_nex
         background=getattr(response, "background", None),
         media_type=response.media_type,
     )
+
+
+# Booking cancellation push notifications. These wrap the existing cancellation
+# routes; the booking handlers and their response/authorization logic stay intact.
+import re as _barber_cancel_re
+from zoneinfo import ZoneInfo as _barber_cancel_zoneinfo
+
+
+def _ensure_booking_cancellation_push_schema():
+    with _barber_push_db.get_connection() as conn:
+        if _barber_push_db.is_postgres():
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS booking_cancellation_push_events (
+                    booking_id BIGINT PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
+                    cancelled_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    sent_at TEXT,
+                    sent_count INTEGER NOT NULL DEFAULT 0,
+                    delivery_status TEXT NOT NULL DEFAULT 'pending'
+                )
+            """)
+        else:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS booking_cancellation_push_events (
+                    booking_id INTEGER PRIMARY KEY REFERENCES bookings(id) ON DELETE CASCADE,
+                    cancelled_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    sent_at TEXT,
+                    sent_count INTEGER NOT NULL DEFAULT 0,
+                    delivery_status TEXT NOT NULL DEFAULT 'pending'
+                )
+            """)
+
+
+async def _send_client_booking_cancelled_push(booking):
+    client_id = booking.get("client_id")
+    if not client_id:
+        return {"configured": True, "sent": 0, "total": 0}
+
+    public_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PUBLIC_KEY", "").strip()
+    private_key = _barber_os.environ.get("BARBER_PUSH_VAPID_PRIVATE_KEY", "").strip()
+    private_key = private_key.replace("\\n", "\n")
+    if not public_key or not private_key or not _barber_vapid_key_pair_matches(public_key, private_key):
+        return {"configured": False, "sent": 0, "total": 0}
+
+    _ensure_client_push_schema()
+    with _barber_push_db.get_connection() as conn:
+        rows = conn.execute("""
+            SELECT id, subscription_json, locale
+            FROM client_push_subscriptions
+            WHERE user_id = ?
+            ORDER BY id ASC
+        """, (client_id,)).fetchall()
+    subscriptions = [dict(row) for row in rows]
+    if not subscriptions:
+        return {"configured": True, "sent": 0, "total": 0}
+
+    private_key_path = None
+    sent = 0
+    try:
+        with _barber_tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", suffix=".pem", prefix="client-cancel-vapid-", delete=False
+        ) as key_file:
+            key_file.write(private_key)
+            key_file.flush()
+            private_key_path = key_file.name
+        try:
+            _barber_os.chmod(private_key_path, 0o600)
+        except Exception:
+            pass
+
+        for row in subscriptions:
+            try:
+                subscription = _barber_json.loads(row["subscription_json"])
+            except Exception:
+                continue
+
+            locale = _client_push_locale(row.get("locale", "ar"))
+            appointment = _client_push_appointment_label(
+                booking.get("booking_date", ""),
+                booking.get("booking_time", ""),
+                locale,
+            )
+            note = str(booking.get("barber_note") or "").strip()
+            if locale == "ar":
+                title = "❌ تم إلغاء موعدك لدى BarberDZ"
+                body = "نعتذر، تم إلغاء موعدك " + appointment + "."
+                if note:
+                    body += " السبب: " + note
+            elif locale == "fr":
+                title = "❌ Votre rendez-vous est annulé"
+                body = "Nous sommes désolés, votre rendez-vous " + appointment + " a été annulé."
+                if note:
+                    body += " Motif : " + note
+            else:
+                title = "❌ Your BarberDZ appointment was cancelled"
+                body = "We're sorry, your appointment " + appointment + " has been cancelled."
+                if note:
+                    body += " Reason: " + note
+
+            ok, is_expired = await _client_push_send_subscription(
+                subscription,
+                {
+                    "title": title,
+                    "body": body,
+                    "url": "/",
+                    "tag": "barberdz-booking-cancelled-" + str(booking.get("id")),
+                    "booking_id": booking.get("id"),
+                    "event": "booking_cancelled",
+                    "icon": "/booking-cancelled.svg",
+                    "badge": "/booking-cancelled.svg",
+                    "renotify": True,
+                    "requireInteraction": True,
+                    "vibrate": [350, 140, 350, 140, 700],
+                },
+                private_key_path,
+            )
+            if ok:
+                sent += 1
+            if is_expired:
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute(
+                        "DELETE FROM client_push_subscriptions WHERE id = ?",
+                        (row["id"],),
+                    )
+    finally:
+        if private_key_path:
+            try:
+                _barber_os.unlink(private_key_path)
+            except Exception:
+                pass
+
+    return {"configured": True, "sent": sent, "total": len(subscriptions)}
+
+
+@app.get("/booking-cancelled.svg")
+async def _booking_cancelled_notification_icon():
+    svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+      <rect x="4" y="4" width="120" height="120" rx="30" fill="#C62828"/>
+      <circle cx="64" cy="64" r="39" fill="none" stroke="#FFFFFF" stroke-width="9"/>
+      <path d="M49 49 79 79M79 49 49 79" fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round"/>
+    </svg>"""
+    return _BarberUIResponse(
+        content=svg,
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@app.middleware("http")
+async def _booking_cancellation_push_middleware(request: _BarberRequest, call_next):
+    path = request.url.path.rstrip("/") or "/"
+    client_match = _barber_cancel_re.fullmatch(r"/api/bookings/([0-9]+)/client-cancel", path)
+    barber_match = _barber_cancel_re.fullmatch(r"/api/barber/bookings/([0-9]+)/cancel", path)
+
+    cancelled_by = "client" if client_match else "barber" if barber_match else ""
+    booking_id = int((client_match or barber_match).group(1)) if (client_match or barber_match) else None
+    before_status = ""
+
+    if request.method == "POST" and booking_id:
+        try:
+            with _barber_push_db.get_connection() as conn:
+                before = conn.execute(
+                    "SELECT status FROM bookings WHERE id = ?",
+                    (booking_id,),
+                ).fetchone()
+            before_status = str(before["status"] or "").lower() if before else ""
+        except Exception:
+            _barber_push_logger.exception("Could not read booking state before cancellation push handling.")
+
+    response = await call_next(request)
+    if not (request.method == "POST" and booking_id and before_status == "confirmed"):
+        return response
+    if response.status_code < 200 or response.status_code >= 300:
+        return response
+
+    response_body = getattr(response, "body", None)
+    rebuild_response = response_body is None
+    if rebuild_response:
+        chunks = []
+        async for chunk in response.body_iterator:
+            chunks.append(chunk if isinstance(chunk, bytes) else chunk.encode("utf-8"))
+        response_body = b"".join(chunks)
+
+    try:
+        result = _barber_json.loads(response_body.decode("utf-8"))
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            if rebuild_response:
+                headers = {
+                    key: value for key, value in response.headers.items()
+                    if key.lower() not in {"content-length", "content-encoding", "transfer-encoding"}
+                }
+                return _BarberUIResponse(
+                    content=response_body,
+                    status_code=response.status_code,
+                    headers=headers,
+                    background=getattr(response, "background", None),
+                    media_type=response.media_type,
+                )
+            return response
+
+        with _barber_push_db.get_connection() as conn:
+            row = conn.execute("""
+                SELECT id, client_id, booking_date, booking_time, status, ref_code, barber_note
+                FROM bookings
+                WHERE id = ?
+            """, (booking_id,)).fetchone()
+        booking = dict(row) if row else None
+        expected_status = "cancelled_by_client" if cancelled_by == "client" else "cancelled_by_barber"
+        if not booking or str(booking.get("status", "")).lower() != expected_status:
+            if rebuild_response:
+                headers = {
+                    key: value for key, value in response.headers.items()
+                    if key.lower() not in {"content-length", "content-encoding", "transfer-encoding"}
+                }
+                return _BarberUIResponse(
+                    content=response_body,
+                    status_code=response.status_code,
+                    headers=headers,
+                    background=getattr(response, "background", None),
+                    media_type=response.media_type,
+                )
+            return response
+
+        _ensure_booking_cancellation_push_schema()
+        created_at = _barber_datetime.now(tz=_barber_cancel_zoneinfo("Africa/Algiers")).isoformat(timespec="seconds")
+        with _barber_push_db.get_connection() as conn:
+            claim = conn.execute("""
+                INSERT INTO booking_cancellation_push_events
+                    (booking_id, cancelled_by, created_at, sent_at, sent_count, delivery_status)
+                VALUES (?, ?, ?, NULL, 0, 'pending')
+                ON CONFLICT (booking_id) DO NOTHING
+            """, (booking_id, cancelled_by, created_at))
+            claimed = getattr(claim, "rowcount", 0) == 1
+
+        if claimed:
+            try:
+                if cancelled_by == "client":
+                    reference = str(booking.get("ref_code") or booking_id)
+                    push_result = await _send_barber_push({
+                        "title": "❌ Booking cancelled",
+                        "body": "The client cancelled booking " + reference + " for "
+                                + str(booking.get("booking_date") or "") + " at "
+                                + str(booking.get("booking_time") or "") + ".",
+                        "url": "/barber",
+                        "tag": "barber-booking-cancelled-" + str(booking_id),
+                        "event": "booking_cancelled",
+                        "icon": "/booking-cancelled.svg",
+                        "badge": "/booking-cancelled.svg",
+                        "renotify": True,
+                        "requireInteraction": True,
+                        "vibrate": [350, 140, 350, 140, 700],
+                    })
+                else:
+                    push_result = await _send_client_booking_cancelled_push(booking)
+
+                sent_count = int(push_result.get("sent", 0) or 0)
+                delivery_status = "sent" if sent_count else (
+                    "not_configured" if not push_result.get("configured", False) else "no_active_subscription"
+                )
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute("""
+                        UPDATE booking_cancellation_push_events
+                        SET sent_at = ?, sent_count = ?, delivery_status = ?
+                        WHERE booking_id = ?
+                    """, (
+                        _barber_datetime.now(tz=_barber_cancel_zoneinfo("Africa/Algiers")).isoformat(timespec="seconds"),
+                        sent_count,
+                        delivery_status,
+                        booking_id,
+                    ))
+                _barber_push_logger.info(
+                    "Booking cancellation push result: booking_id=%s cancelled_by=%s sent=%s status=%s",
+                    booking_id, cancelled_by, sent_count, delivery_status,
+                )
+            except Exception:
+                _barber_push_logger.exception(
+                    "Booking was cancelled but its cancellation push failed: booking_id=%s cancelled_by=%s",
+                    booking_id, cancelled_by,
+                )
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute("""
+                        UPDATE booking_cancellation_push_events
+                        SET delivery_status = 'error'
+                        WHERE booking_id = ?
+                    """, (booking_id,))
+    except Exception:
+        _barber_push_logger.exception(
+            "Cancellation push processing failed without changing the booking result: booking_id=%s",
+            booking_id,
+        )
+
+    if rebuild_response:
+        headers = {
+            key: value
+            for key, value in response.headers.items()
+            if key.lower() not in {"content-length", "content-encoding", "transfer-encoding"}
+        }
+        return _BarberUIResponse(
+            content=response_body,
+            status_code=response.status_code,
+            headers=headers,
+            background=getattr(response, "background", None),
+            media_type=response.media_type,
+        )
+    return response
