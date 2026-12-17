@@ -6915,6 +6915,16 @@ def _patch_arabic_default_and_registration_email():
         _app = _app.replace(_email_read_old, _email_read_new, 1)
     elif _email_read_new not in _app:
         raise RuntimeError("Could not safely remove the registration email input dependency.")
+    _email_draft_binding = "    const emailInput = document.getElementById('reg-email');"
+    if _email_draft_binding in _app:
+        _app = _app.replace(_email_draft_binding, "", 1)
+    _app = _app.replace("      state.customerEmail = emailInput.value.trim();", "      state.customerEmail = '';", 1)
+    _email_listener_old = "    [nameInput, p1, p2, emailInput].forEach((el) => el.addEventListener('input', saveRegistrationFields));"
+    _email_listener_new = "    [nameInput, p1, p2].forEach((el) => el.addEventListener('input', saveRegistrationFields));"
+    if _email_listener_old in _app:
+        _app = _app.replace(_email_listener_old, _email_listener_new, 1)
+    elif _email_listener_new not in _app:
+        raise RuntimeError("Could not safely detach email from the registration draft listener.")
     _app_path.write_text(_app, encoding="utf-8")
     _logger.info("Defaulted first-time visitors to Arabic, completed client-facing Arabic phrases, and removed the registration email field without changing the registration API.")
     
