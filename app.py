@@ -8051,9 +8051,9 @@ if not _client_ui_index_path.is_file():
     raise RuntimeError('Could not locate the client homepage for the barber profile/loading-screen update.')
 _client_ui_html = _client_ui_index_path.read_text(encoding='utf-8')
 _client_ui_replacements = [
-    ("'<div class=\"bdz-dialog-emblem\" aria-hidden=\"true\">H</div>' +", "'' +"),
+    ("'<section class=\"bdz-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"bdz-profile-title\">' +", "'<section class=\"bdz-dialog bdz-profile-dialog\" role=\"dialog\" aria-modal=\"true\" aria-labelledby=\"bdz-profile-title\">' +"),
     ("'<p class=\"bdz-dialog-eyebrow\">Meet your barber</p>' +", "'' +"),
-    ("'<h2 id=\"bdz-profile-title\">Hassan</h2>' +", "'<h2 id=\"bdz-profile-title\" lang=\"ar\" dir=\"rtl\">حسان الحلا</h2>' +"),
+    ("'<h2 id=\"bdz-profile-title\">Hassan</h2>' +", "'<h2 id=\"bdz-profile-title\" lang=\"ar\" dir=\"rtl\">الحلاق حسان</h2>' +"),
     ("'<p class=\"bdz-dialog-role\">Barber at Lumière</p>' +", "'' +"),
     ("'<p class=\"bdz-dialog-copy\">A personal, detail-focused approach to men’s grooming. Every appointment is shaped around your preferred style, with care and attention from the first consultation to the final finish.</p>' +", "'<p class=\"bdz-dialog-copy\" lang=\"ar\" dir=\"rtl\">مرحبًا، أنا الحلاق حسان، حلاق محترف لدي أكثر من 40 عامًا من الخبرة في هذا المجال. مع هذه المنصة الجديدة، ستتمكن من حجز قصة شعرك التالية بسهولة ويسر دون إضاعة الوقت في المستقبل!</p>' +"),
 ]
@@ -8070,17 +8070,17 @@ elif _new_font_link not in _client_ui_html:
     raise RuntimeError('Could not safely add Tajawal to the homepage font request.')
 _client_ui_style = r'''<style id="barber-profile-loader-polish">
 /* Barber profile: only the requested Arabic name and biography remain visible. */
-#bdz-interaction-dialog .bdz-dialog { direction:rtl; text-align:right; }
-#bdz-interaction-dialog .bdz-dialog-emblem,
-#bdz-interaction-dialog .bdz-dialog-eyebrow,
-#bdz-interaction-dialog .bdz-dialog-role,
-#bdz-interaction-dialog .bdz-dialog-actions { display:none !important; }
-#bdz-interaction-dialog #bdz-profile-title {
+#bdz-interaction-dialog .bdz-profile-dialog { direction:rtl; text-align:right; }
+#bdz-interaction-dialog .bdz-profile-dialog .bdz-dialog-emblem,
+#bdz-interaction-dialog .bdz-profile-dialog .bdz-dialog-eyebrow,
+#bdz-interaction-dialog .bdz-profile-dialog .bdz-dialog-role,
+#bdz-interaction-dialog .bdz-profile-dialog .bdz-dialog-actions { display:none !important; }
+#bdz-interaction-dialog .bdz-profile-dialog #bdz-profile-title {
   direction:rtl; text-align:right; margin:2px 0 15px;
   font-family:'Tajawal',sans-serif; font-size:27px; font-weight:800;
   letter-spacing:0; line-height:1.5;
 }
-#bdz-interaction-dialog .bdz-dialog-copy {
+#bdz-interaction-dialog .bdz-profile-dialog .bdz-dialog-copy {
   direction:rtl; text-align:right; width:100%; max-width:390px; margin:0;
   font-family:'Tajawal',sans-serif; font-size:17px; font-weight:500;
   letter-spacing:0; line-height:2; color:#e6eaf0;
