@@ -6489,7 +6489,7 @@ def _patch_barber_stand_tools_only():
 
     _props_start = "    const bottleGlass = new THREE.MeshPhysicalMaterial({ color: 0x171512"
     _props_end = "    for (const side of [-1, 1]) {"
-    _props_call = "    this.buildBarberToolsOnConsole(studioGroup, brassMat);"
+    _props_call = "    this.buildBarberToolsOnConsole(studioGroup, brassMat, darkBronzeMat);"
     if _props_call not in _studio:
         _start = _studio.find(_props_start)
         _end = _studio.find(_props_end, _start + 1) if _start >= 0 else -1
@@ -6498,10 +6498,10 @@ def _patch_barber_stand_tools_only():
         _studio = _studio[:_start] + _props_call + "\n\n" + _studio[_end:]
 
     _method_marker = "  buildBarberChair() {"
-    if "  buildBarberToolsOnConsole(studioGroup, brassMat) {" not in _studio:
+    if "  buildBarberToolsOnConsole(studioGroup, brassMat, darkBronzeMat) {" not in _studio:
         if _studio.count(_method_marker) != 1:
             raise RuntimeError("Could not safely insert the console tool builder.")
-        _method = r"""  buildBarberToolsOnConsole(studioGroup, brassMat) {
+        _method = r"""  buildBarberToolsOnConsole(studioGroup, brassMat, darkBronzeMat) {
     if (this.barberStandToolsGroup) return;
 
     const toolsGroup = new THREE.Group();
