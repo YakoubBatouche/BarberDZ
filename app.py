@@ -6507,20 +6507,23 @@ def _patch_booking_back_and_same_day_cutoff():
 
     _js = _app_js_path.read_text(encoding="utf-8")
 
-    _footer_marker = '''    <div class="footer-actions">
+    _footer_end = '''        ${UI_ICONS.chevRight}
+      </button>
+    </div>
+  `;'''
+    _footer_end_with_back = '''        ${UI_ICONS.chevRight}
+      </button>
       <button
         type="button"
-        class="btn btn-primary"
-        id="step1-next-btn"'''
-    _footer_with_back = '''    <div class="footer-actions">
-      <button
-        type="button"
-        class="btn btn-primary"
-        id="step1-next-btn"'''
+        class="btn btn-ghost"
+        id="step1-back-btn"
+      >Back</button>
+    </div>
+  `;'''
     if 'id="step1-back-btn"' not in _js:
-        if _js.count(_footer_marker) != 1:
-            raise RuntimeError("Could not safely locate the date/time step footer.")
-        _js = _js.replace(_footer_marker, _footer_with_back, 1)
+        if _js.count(_footer_end) != 1:
+            raise RuntimeError("Could not safely locate the end of the date/time footer.")
+        _js = _js.replace(_footer_end, _footer_end_with_back, 1)
 
     _back_listener_marker = "  const retryCalendarBtn = document.getElementById('cal-retry-btn');"
     _back_listener = '''  const backToVisitBtn = document.getElementById('step1-back-btn');
