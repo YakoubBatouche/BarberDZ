@@ -8206,3 +8206,264 @@ if _visit_css_marker not in _visit_mode_css:
 }
 """
     _visit_mode_css_path.write_text(_visit_mode_css, encoding="utf-8")
+
+
+_admin_accounts_js_path = Path("/tmp/lumiere-barber-runtime/static/js/app.js")
+_admin_accounts_css_path = Path("/tmp/lumiere-barber-runtime/static/css/styles.css")
+if not _admin_accounts_js_path.is_file() or not _admin_accounts_css_path.is_file():
+    raise RuntimeError("Admin account dashboard assets are missing.")
+
+_admin_accounts_js = _admin_accounts_js_path.read_text(encoding="utf-8")
+
+_admin_translation_anchor = """    'Active': 'نشط', 'Inactive': 'غير نشط', 'Account Management': 'إدارة الحسابات',
+    'Search accounts...': 'ابحث عن حساب…', 'No accounts found.': 'لم يتم العثور على حسابات.',
+"""
+_admin_translation_replacement = """    'Active': 'نشط', 'Inactive': 'غير نشط', 'Account Management': 'إدارة الحسابات',
+    'Search accounts...': 'ابحث عن حساب…', 'No accounts found.': 'لم يتم العثور على حسابات.',
+    'ACCOUNT MANAGEMENT': 'إدارة الحسابات',
+    'Registered Customers': 'العملاء المسجلون',
+    'Deleting a customer removes their profile, bookings, sessions and notification history.': 'يؤدي حذف حساب العميل إلى إزالة ملفه الشخصي وحجوزاته وجلساته وسجل الإشعارات المرتبط به.',
+    'Customers': 'عدد العملاء',
+    'Search name, phone or email...': 'ابحث بالاسم أو رقم الهاتف أو البريد الإلكتروني...',
+    'Refresh': 'تحديث',
+    'Loading customer accounts…': 'جارٍ تحميل حسابات العملاء…',
+    'Could not load customer accounts.': 'تعذر تحميل حسابات العملاء.',
+    'No matches.': 'لا توجد نتائج مطابقة.',
+    'No customer accounts registered yet.': 'لا توجد حسابات عملاء مسجلة بعد.',
+    'Unnamed customer': 'عميل بدون اسم',
+    'No phone number': 'لا يوجد رقم هاتف',
+    'Delete account': 'حذف الحساب',
+    'Deleting…': 'جارٍ الحذف…',
+    'Could not delete this customer.': 'تعذر حذف حساب العميل.',
+    'Deletion is permanent and cannot be undone.': 'الحذف نهائي ولا يمكن التراجع عنه.',
+"""
+if _admin_accounts_js.count(_admin_translation_anchor) != 1:
+    raise RuntimeError("Could not safely locate the Arabic dashboard translation map.")
+_admin_accounts_js = _admin_accounts_js.replace(_admin_translation_anchor, _admin_translation_replacement, 1)
+
+_admin_skip_anchor = "parent.closest('script,style,svg,.barber-client-name,.barber-client-meta,.phone-highlight,.booking-ref,.booking-location-value,.svc-chip,.service-desc,#svc-name,#svc-desc,#barber-note-textarea')"
+_admin_skip_replacement = "parent.closest('script,style,svg,.barber-client-name,.barber-client-meta,.admin-customer-name,.admin-customer-contact,.admin-customer-avatar,.phone-highlight,.booking-ref,.booking-location-value,.svc-chip,.service-desc,#svc-name,#svc-desc,#barber-note-textarea,[data-no-translate]')"
+if _admin_accounts_js.count(_admin_skip_anchor) != 1:
+    raise RuntimeError("Could not safely isolate customer-provided account details from translation.")
+_admin_accounts_js = _admin_accounts_js.replace(_admin_skip_anchor, _admin_skip_replacement, 1)
+
+_admin_meta_anchor = "  const phone = translated.match(/^Phone:\\s*(.+)$/i);\n  if (phone) return 'رقم الهاتف: ' + phone[1];"
+_admin_meta_replacement = """  const phone = translated.match(/^Phone:\\s*(.+)$/i);
+  if (phone) return 'رقم الهاتف: ' + phone[1];
+  const registeredAccount = translated.match(/^Registered\\s+(.+?)\\s+·\\s+(\\d+)\\s+bookings$/i);
+  if (registeredAccount) return 'تاريخ التسجيل: ' + registeredAccount[1] + ' · عدد الحجوزات: ' + registeredAccount[2];
+  const deletedAccount = translated.match(/^(.+?) deleted permanently\\.\\s*(\\d+) bookings removed\\.$/i);
+  if (deletedAccount) return 'تم حذف حساب ' + deletedAccount[1] + ' نهائياً، وإزالة ' + deletedAccount[2] + ' حجوزات مرتبطة به.';
+"""
+if _admin_accounts_js.count(_admin_meta_anchor) != 1:
+    raise RuntimeError("Could not safely add account metadata translation.")
+_admin_accounts_js = _admin_accounts_js.replace(_admin_meta_anchor, _admin_meta_replacement, 1)
+
+_admin_confirm_old = "if (!window.confirm('Permanently delete ' + name + '? All related bookings, sessions, subscriptions and notification records will also be deleted.')) return;"
+_admin_confirm_new = "if (!window.confirm('هل تريد حذف حساب ' + name + ' نهائياً؟ سيتم أيضاً حذف جميع الحجوزات والجلسات والاشتراكات وسجلات الإشعارات المرتبطة به.')) return;"
+if _admin_accounts_js.count(_admin_confirm_old) != 1:
+    raise RuntimeError("Could not safely localize the account deletion confirmation.")
+_admin_accounts_js = _admin_accounts_js.replace(_admin_confirm_old, _admin_confirm_new, 1)
+
+_admin_accounts_js_path.write_text(_admin_accounts_js, encoding="utf-8")
+
+_admin_accounts_css_marker = "/* Admin customer account layout corrections */"
+_admin_accounts_css = _admin_accounts_css_path.read_text(encoding="utf-8")
+if _admin_accounts_css_marker not in _admin_accounts_css:
+    _admin_accounts_css += r"""
+
+/* Admin customer account layout corrections */
+.barber-admin-accounts,
+.barber-admin-accounts * ,
+.barber-admin-accounts *::before,
+.barber-admin-accounts *::after {
+  box-sizing:border-box;
+}
+.barber-admin-accounts {
+  display:flex;
+  width:100%;
+  max-width:100%;
+  min-width:0;
+  flex-direction:column;
+  gap:16px;
+  direction:rtl;
+  text-align:right;
+}
+.barber-admin-accounts-header {
+  display:grid;
+  width:100%;
+  min-width:0;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:start;
+  gap:14px;
+  direction:rtl;
+}
+.barber-admin-accounts-header > div:first-child { min-width:0; }
+.barber-admin-accounts-header h3 {
+  max-width:100%;
+  margin:4px 0 7px;
+  font-size:1.12rem;
+  line-height:1.55;
+  letter-spacing:0;
+  overflow-wrap:anywhere;
+  word-break:normal;
+  text-align:right;
+}
+.barber-admin-accounts-header p {
+  width:100%;
+  max-width:620px;
+  margin:0;
+  font-size:.84rem;
+  line-height:1.85;
+  letter-spacing:0;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  text-align:right;
+}
+.barber-admin-accounts .admin-accounts-eyebrow {
+  direction:rtl;
+  text-align:right;
+  letter-spacing:0;
+  line-height:1.6;
+}
+.barber-admin-accounts .admin-accounts-total {
+  flex:0 0 auto;
+  min-width:82px;
+  max-width:100%;
+}
+.barber-admin-accounts-toolbar {
+  display:flex;
+  width:100%;
+  min-width:0;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:10px;
+  direction:rtl;
+}
+.barber-admin-accounts-toolbar .search-box {
+  display:flex;
+  flex:1 1 280px;
+  width:100%;
+  min-width:0;
+  align-items:center;
+  gap:9px;
+  direction:rtl;
+}
+.barber-admin-accounts-toolbar .search-box input,
+#barber-admin-accounts-search {
+  display:block;
+  flex:1 1 auto;
+  width:100%;
+  min-width:0;
+  max-width:100%;
+  direction:rtl;
+  text-align:right;
+  letter-spacing:0;
+  text-overflow:ellipsis;
+}
+.barber-admin-accounts-toolbar [data-admin-accounts-refresh] {
+  flex:0 0 auto;
+  white-space:nowrap;
+}
+.barber-admin-accounts-list {
+  display:flex;
+  width:100%;
+  min-width:0;
+  flex-direction:column;
+  gap:10px;
+}
+.barber-admin-accounts .admin-customer-card {
+  display:grid;
+  width:100%;
+  min-width:0;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:14px;
+  direction:rtl;
+  padding:15px;
+}
+.barber-admin-accounts .admin-customer-identity {
+  display:flex;
+  width:100%;
+  min-width:0;
+  align-items:center;
+  gap:12px;
+  direction:rtl;
+}
+.barber-admin-accounts .admin-customer-avatar {
+  flex:0 0 42px;
+  width:42px;
+  height:42px;
+  direction:ltr;
+}
+.barber-admin-accounts .admin-customer-details {
+  display:flex;
+  flex:1 1 auto;
+  width:100%;
+  min-width:0;
+  flex-direction:column;
+  align-items:stretch;
+  gap:5px;
+  direction:rtl;
+  text-align:right;
+}
+.barber-admin-accounts .admin-customer-name,
+.barber-admin-accounts .admin-customer-contact,
+.barber-admin-accounts .admin-customer-meta {
+  display:block;
+  width:100%;
+  max-width:100%;
+  min-width:0;
+  margin:0;
+  line-height:1.75;
+  letter-spacing:0;
+  white-space:normal;
+  overflow-wrap:anywhere;
+  word-break:break-word;
+  text-align:right;
+}
+.barber-admin-accounts .admin-customer-name { font-size:.94rem; font-weight:750; }
+.barber-admin-accounts .admin-customer-contact { font-size:.82rem; direction:rtl; unicode-bidi:plaintext; }
+.barber-admin-accounts .admin-customer-meta { font-size:.74rem; direction:rtl; }
+.barber-admin-accounts .admin-customer-card > .btn {
+  justify-self:start;
+  align-self:center;
+  max-width:100%;
+  white-space:nowrap;
+}
+.barber-admin-accounts .admin-accounts-empty {
+  width:100%;
+  min-width:0;
+  padding:18px 16px;
+  line-height:1.9;
+  text-align:center;
+  overflow-wrap:anywhere;
+}
+.barber-admin-accounts .admin-accounts-warning {
+  margin:0;
+  line-height:1.8;
+  text-align:right;
+  overflow-wrap:anywhere;
+}
+@media (max-width:680px) {
+  .barber-admin-accounts-header {
+    grid-template-columns:minmax(0,1fr) auto;
+    gap:10px;
+  }
+  .barber-admin-accounts-header h3 { font-size:1rem; }
+  .barber-admin-accounts-header p { font-size:.78rem; }
+  .barber-admin-accounts-toolbar { align-items:stretch; }
+  .barber-admin-accounts-toolbar .search-box { flex:1 1 100%; }
+  .barber-admin-accounts-toolbar [data-admin-accounts-refresh] { width:100%; }
+  .barber-admin-accounts .admin-customer-card {
+    grid-template-columns:minmax(0,1fr);
+    gap:12px;
+    padding:13px;
+  }
+  .barber-admin-accounts .admin-customer-card > .btn {
+    width:100%;
+    justify-self:stretch;
+  }
+}
+"""
+    _admin_accounts_css_path.write_text(_admin_accounts_css, encoding="utf-8")
