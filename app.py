@@ -8756,14 +8756,14 @@ if _visit_modes_app_js.count(_visit_render_type_anchor) != 1:
 _visit_modes_app_js = _visit_modes_app_js.replace(_visit_render_type_anchor, _visit_render_type_replacement, 1)
 
 
-_visit_salon_button_anchor = '<button type="button" class="visit-mode-card ${isSalon ? \\'selected\\' : \\'\\'}" data-visit-type="salon" aria-pressed="${isSalon}">'
-_visit_salon_button_replacement = '<button type="button" class="visit-mode-card ${isSalon ? \\'selected\\' : \\'\\'} ${salonEnabled ? \\'\\' : \\'is-locked\\'}" data-visit-type="salon" aria-pressed="${isSalon}" ${salonEnabled ? \\'\\' : \\'disabled aria-disabled="true"\\'}>'
+_visit_salon_button_anchor = """<button type="button" class="visit-mode-card ${isSalon ? 'selected' : ''}" data-visit-type="salon" aria-pressed="${isSalon}">"""
+_visit_salon_button_replacement = """<button type="button" class="visit-mode-card ${isSalon ? 'selected' : ''} ${salonEnabled ? '' : 'is-locked'}" data-visit-type="salon" aria-pressed="${isSalon}" ${salonEnabled ? '' : 'disabled aria-disabled="true"'}>"""
 if _visit_modes_app_js.count(_visit_salon_button_anchor) != 1:
     raise RuntimeError("Could not safely lock the salon booking option.")
 _visit_modes_app_js = _visit_modes_app_js.replace(_visit_salon_button_anchor, _visit_salon_button_replacement, 1)
 
-_visit_home_button_anchor = '<button type="button" class="visit-mode-card ${isHome ? \\'selected\\' : \\'\\'}" data-visit-type="domicile" aria-pressed="${isHome}">'
-_visit_home_button_replacement = '<button type="button" class="visit-mode-card ${isHome ? \\'selected\\' : \\'\\'} ${homeEnabled ? \\'\\' : \\'is-locked\\'}" data-visit-type="domicile" aria-pressed="${isHome}" ${homeEnabled ? \\'\\' : \\'disabled aria-disabled="true"\\'}>'
+_visit_home_button_anchor = """<button type="button" class="visit-mode-card ${isHome ? 'selected' : ''}" data-visit-type="domicile" aria-pressed="${isHome}">"""
+_visit_home_button_replacement = """<button type="button" class="visit-mode-card ${isHome ? 'selected' : ''} ${homeEnabled ? '' : 'is-locked'}" data-visit-type="domicile" aria-pressed="${isHome}" ${homeEnabled ? '' : 'disabled aria-disabled="true"'}>"""
 if _visit_modes_app_js.count(_visit_home_button_anchor) != 1:
     raise RuntimeError("Could not safely lock the home booking option.")
 _visit_modes_app_js = _visit_modes_app_js.replace(_visit_home_button_anchor, _visit_home_button_replacement, 1)
