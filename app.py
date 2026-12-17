@@ -9462,12 +9462,22 @@ if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_OPTION_ANCHOR) != 1:
 _BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_OPTION_ANCHOR, _BALADIYA_OPTION_REPLACEMENT, 1)
 
 
-_BALADIYA_HINT_ANCHOR = """        <small class="field-hint">undefined</small>"""
-_BALADIYA_HINT_REPLACEMENT = _BALADIYA_HINT_ANCHOR + """
-        <small class="municipality-fee-hint" id="visit-municipality-fee-hint">يتم تحديد رسوم الزيارة المنزلية حسب البلدية المختارة.</small>"""
-if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_HINT_ANCHOR) != 1:
-    raise RuntimeError("Could not safely add the municipality fee hint.")
-_BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_HINT_ANCHOR, _BALADIYA_HINT_REPLACEMENT, 1)
+_BALADIYA_HINT_INIT_ANCHOR = "  const municipality = document.getElementById('visit-municipality');"
+_BALADIYA_HINT_INIT_REPLACEMENT = _BALADIYA_HINT_INIT_ANCHOR + """
+  if (municipality) {
+    const initialConfig = state.municipalitySettings[state.visitMunicipality] || { fee: 0 };
+    const feeHint = document.createElement('small');
+    feeHint.className = 'municipality-fee-hint';
+    feeHint.id = 'visit-municipality-fee-hint';
+    const currentLocale = document.documentElement.lang || 'ar';
+    const feeLabel = currentLocale === 'ar' ? 'رسوم الزيارة المنزلية لهذه البلدية: ' : (currentLocale === 'fr' ? 'Frais de visite à domicile pour cette commune : ' : 'Home-visit fee for this municipality: ');
+    feeHint.textContent = state.visitMunicipality ? feeLabel + formatPrice(Number(initialConfig.fee || 0)) : 'يتم تحديد رسوم الزيارة المنزلية حسب البلدية المختارة.';
+    if (municipality.parentElement) municipality.parentElement.appendChild(feeHint);
+  }
+"""
+if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_HINT_INIT_ANCHOR) != 1:
+    raise RuntimeError("Could not safely initialize the municipality fee hint.")
+_BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_HINT_INIT_ANCHOR, _BALADIYA_HINT_INIT_REPLACEMENT, 1)
 
 _BALADIYA_CHANGE_ANCHOR = """    state.visitMunicipalityLabel = municipality.selectedOptions[0]?.dataset.label || '';
     const next = document.getElementById('visit-type-next');"""
