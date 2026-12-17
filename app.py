@@ -8723,7 +8723,7 @@ _visit_modes_listener_code = """  els.barberModalBody.querySelectorAll('[data-re
 """ + _visit_modes_listener_anchor
 if _visit_modes_app_js.count(_visit_modes_listener_anchor) != 1:
     raise RuntimeError("Could not safely attach reservation mode switches.")
-if "data-reservation-mode-toggle" not in _visit_modes_app_js:
+if "els.barberModalBody.querySelectorAll('[data-reservation-mode-toggle]')" not in _visit_modes_app_js:
     _visit_modes_app_js = _visit_modes_app_js.replace(_visit_modes_listener_anchor, _visit_modes_listener_code, 1)
 _visit_modes_app_js_path.write_text(_visit_modes_app_js, encoding="utf-8")
 
