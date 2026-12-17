@@ -8971,6 +8971,35 @@ if _visit_modes_css_marker not in _visit_modes_css:
   .reservation-modes-grid { grid-template-columns:minmax(0,1fr); }
   .reservation-modes-panel { padding:13px; }
   .reservation-mode-card { min-height:0; }
+  .visit-mode-card.is-locked .visit-mode-lock-badge {
+    display:flex;
+    width:100%;
+    max-width:100%;
+    min-width:0;
+    box-sizing:border-box;
+    align-self:stretch;
+    align-items:center;
+    justify-content:center;
+    flex-direction:row;
+    flex-wrap:nowrap;
+    gap:7px;
+    padding:8px 12px;
+    white-space:nowrap;
+    direction:rtl;
+    text-align:center;
+    line-height:1.5;
+  }
+  .visit-mode-card.is-locked .visit-mode-lock-badge span {
+    display:inline;
+    flex:0 1 auto;
+    min-width:0;
+    white-space:nowrap;
+    word-break:keep-all;
+    overflow-wrap:normal;
+  }
+  .visit-mode-card.is-locked .visit-mode-lock-badge svg {
+    flex:0 0 13px;
+  }
 }
 """
     _visit_modes_css_path.write_text(_visit_modes_css, encoding="utf-8")
