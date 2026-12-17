@@ -6371,7 +6371,7 @@ def _patch_client_booking_experience_and_barber_profile():
 
   function findDateButton(target) {
     const element = target.closest(
-      '[data-date], [data-booking-date], [data-day], .date-cell, [class*="date-cell"], ' +
+      '#cal-grid .cal-day[data-date]:not(:disabled), [data-date], [data-booking-date], [data-day], .date-cell, [class*="date-cell"], ' +
       '.calendar-day, .calendar-day-btn, [class*="calendar"] button, [id*="calendar"] button, button[class*="day"]'
     );
     if (!element || element.disabled) return null;
@@ -6395,11 +6395,11 @@ def _patch_client_booking_experience_and_barber_profile():
 
   function findTimeSection() {
     const root = document.querySelector(
-      '#booking-modal, #bookingModal, .booking-modal, .booking-sheet, [data-booking-modal], .modal.show, .modal.active'
+      '#booking-sheet, #booking-modal, #bookingModal, .booking-modal, .booking-sheet, [data-booking-modal], .modal.show, .modal.active'
     ) || document;
 
     const preferred = root.querySelector(
-      '[data-time-slots], #time-slots, #booking-time-slots, .time-slots, .time-slot-grid, ' +
+      '#slots-grid, #slots-dropdown.open, .slots-grid, .slots-dropdown.open, [data-time-slots], #time-slots, #booking-time-slots, .time-slots, .time-slot-grid, ' +
       '.booking-times, .booking-time-grid, .time-grid, .time-picker'
     );
     if (visible(preferred)) return preferred;
@@ -6415,7 +6415,7 @@ def _patch_client_booking_experience_and_barber_profile():
       });
     if (slots.length) {
       return slots[0].closest(
-        '.time-slots, .booking-times, .time-grid, .time-slot-grid, [class*="time-slot"], [class*="booking-time"]'
+        '#slots-grid, .slots-grid, .slots-dropdown.open, .time-slots, .booking-times, .time-grid, .time-slot-grid, [class*="time-slot"], [class*="booking-time"]'
       ) || slots[0].parentElement?.parentElement || slots[0].parentElement;
     }
 
@@ -6452,7 +6452,7 @@ def _patch_client_booking_experience_and_barber_profile():
     }
 
     const profileTarget = target.closest(
-      '[data-barber-profile], .brand-mark, .brand-text, .brand-name, .brand-name-ar, a, button, [role="button"]'
+      '[data-barber-profile], [data-barber-name], .brand-text, .brand-name, .brand-name-ar, a, button, [role="button"]'
     );
     const profileLabel = (profileTarget || target).textContent || '';
     if (/(hassan|hacen|حسان|حسن)/i.test(profileLabel)) {
@@ -6478,3 +6478,161 @@ def _patch_client_booking_experience_and_barber_profile():
 
 
 _patch_client_booking_experience_and_barber_profile()
+
+
+def _patch_barber_stand_tools_only():
+    """Replace only the small props on the console with recognizable barber tools."""
+    _studio3d_path = Path("/tmp/lumiere-barber-runtime/static/js/studio3d.js")
+    if not _studio3d_path.is_file():
+        raise RuntimeError("Could not locate the 3D studio scene for the console tool replacement.")
+    _studio = _studio3d_path.read_text(encoding="utf-8")
+
+    _props_start = "    const bottleGlass = new THREE.MeshPhysicalMaterial({ color: 0x171512"
+    _props_end = "    for (const side of [-1, 1]) {"
+    _props_call = "    this.buildBarberToolsOnConsole(studioGroup, brassMat);"
+    if _props_call not in _studio:
+        _start = _studio.find(_props_start)
+        _end = _studio.find(_props_end, _start + 1) if _start >= 0 else -1
+        if _start < 0 or _end < 0:
+            raise RuntimeError("Could not safely locate the existing console accessories.")
+        _studio = _studio[:_start] + _props_call + "\n\n" + _studio[_end:]
+
+    _method_marker = "  buildBarberChair() {"
+    if "  buildBarberToolsOnConsole(studioGroup, brassMat) {" not in _studio:
+        if _studio.count(_method_marker) != 1:
+            raise RuntimeError("Could not safely insert the console tool builder.")
+        _method = r"""  buildBarberToolsOnConsole(studioGroup, brassMat) {
+    if (this.barberStandToolsGroup) return;
+
+    const toolsGroup = new THREE.Group();
+    toolsGroup.name = 'barber-professional-tools-on-console';
+
+    const clipperBodyMat = new THREE.MeshPhysicalMaterial({
+      color: 0x121519, roughness: 0.28, metalness: 0.58,
+      clearcoat: 0.8, clearcoatRoughness: 0.2,
+    });
+    const rubberMat = new THREE.MeshStandardMaterial({
+      color: 0x090b0e, roughness: 0.82, metalness: 0.08,
+    });
+    const bladeMat = new THREE.MeshStandardMaterial({
+      color: 0xb8c0c5, roughness: 0.24, metalness: 0.92,
+    });
+    const combMat = new THREE.MeshStandardMaterial({
+      color: 0x111419, roughness: 0.36, metalness: 0.14,
+    });
+
+    const add = (mesh, parent) => {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      parent.add(mesh);
+      return mesh;
+    };
+
+    // Cordless professional clipper: satin-black body, gold trim and a metal tooth blade.
+    const clipper = new THREE.Group();
+    clipper.name = 'cordless-barber-clipper';
+    clipper.position.set(-1.02, 1.334, -2.40);
+    clipper.rotation.set(0.025, 0.04, -0.16);
+    toolsGroup.add(clipper);
+
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.214, 0.062), clipperBodyMat), clipper).position.set(0, 0.112, 0);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.034, 0.071), clipperBodyMat), clipper).position.set(0, 0.229, 0);
+    add(new THREE.Mesh(new THREE.BoxGeometry(0.106, 0.012, 0.074), bladeMat), clipper).position.set(0, 0.253, 0.002);
+
+    const bladeTeeth = new THREE.Group();
+    bladeTeeth.position.set(0, 0.263, 0.003);
+    for (let i = 0; i < 9; i++) {
+      const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.014, 0.013), bladeMat);
+      tooth.position.set(-0.038 + i * 0.0095, 0.002, 0.001);
+      add(tooth, bladeTeeth);
+    }
+    clipper.add(bladeTeeth);
+
+    const clipperTrim = new THREE.Mesh(new THREE.BoxGeometry(0.089, 0.006, 0.064), brassMat);
+    clipperTrim.position.set(0, 0.177, 0.001);
+    add(clipperTrim, clipper);
+    const gripPanel = new THREE.Mesh(new THREE.BoxGeometry(0.054, 0.095, 0.004), rubberMat);
+    gripPanel.position.set(0, 0.105, 0.033);
+    add(gripPanel, clipper);
+    const powerButton = new THREE.Mesh(new THREE.SphereGeometry(0.009, 16, 10), brassMat);
+    powerButton.position.set(0.025, 0.132, 0.038);
+    add(powerButton, clipper);
+    const statusLight = new THREE.Mesh(
+      new THREE.SphereGeometry(0.0045, 12, 8),
+      new THREE.MeshBasicMaterial({ color: 0xd4af75 })
+    );
+    statusLight.position.set(-0.021, 0.132, 0.039);
+    add(statusLight, clipper);
+
+    // Open barber scissors with two metal blades, finger rings and a brass pivot.
+    const scissors = new THREE.Group();
+    scissors.name = 'stainless-barber-scissors';
+    scissors.position.set(-0.25, 1.337, -2.405);
+    scissors.rotation.z = 0.08;
+    toolsGroup.add(scissors);
+
+    const bladeShape = new THREE.Shape();
+    bladeShape.moveTo(0, -0.0055);
+    bladeShape.lineTo(0.218, -0.0014);
+    bladeShape.lineTo(0.218, 0.0014);
+    bladeShape.lineTo(0, 0.0055);
+    bladeShape.closePath();
+
+    const bladeA = new THREE.Mesh(new THREE.ShapeGeometry(bladeShape, 16), bladeMat);
+    bladeA.position.set(-0.012, 0.005, 0.008);
+    bladeA.rotation.z = 0.065;
+    add(bladeA, scissors);
+    const bladeB = new THREE.Mesh(new THREE.ShapeGeometry(bladeShape, 16), bladeMat);
+    bladeB.position.set(-0.012, -0.005, 0.009);
+    bladeB.rotation.z = -0.065;
+    add(bladeB, scissors);
+
+    const handleStemA = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.008, 0.007), bladeMat);
+    handleStemA.position.set(-0.064, 0.018, 0.008);
+    handleStemA.rotation.z = 0.28;
+    add(handleStemA, scissors);
+    const handleStemB = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.008, 0.007), bladeMat);
+    handleStemB.position.set(-0.064, -0.018, 0.008);
+    handleStemB.rotation.z = -0.28;
+    add(handleStemB, scissors);
+
+    const fingerRingA = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.0055, 8, 28), darkBronzeMat);
+    fingerRingA.position.set(-0.115, 0.045, 0.011);
+    add(fingerRingA, scissors);
+    const fingerRingB = new THREE.Mesh(new THREE.TorusGeometry(0.025, 0.0055, 8, 28), bladeMat);
+    fingerRingB.position.set(-0.115, -0.045, 0.011);
+    add(fingerRingB, scissors);
+
+    const pivot = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.009, 18), brassMat);
+    pivot.rotation.x = Math.PI / 2;
+    pivot.position.set(-0.01, 0, 0.016);
+    add(pivot, scissors);
+
+    // Fine-tooth barber comb with a clean, compact silhouette.
+    const comb = new THREE.Group();
+    comb.name = 'black-barber-comb';
+    comb.position.set(0.47, 1.346, -2.405);
+    comb.rotation.z = -0.045;
+    toolsGroup.add(comb);
+
+    const combSpine = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.03, 0.014), combMat);
+    combSpine.position.set(0, 0.028, 0);
+    add(combSpine, comb);
+    for (let i = 0; i < 21; i++) {
+      const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.0045, 0.026, 0.009), combMat);
+      tooth.position.set(-0.148 + i * 0.0148, 0.001, 0);
+      add(tooth, comb);
+    }
+    const combHeel = new THREE.Mesh(new THREE.BoxGeometry(0.025, 0.03, 0.016), brassMat);
+    combHeel.position.set(0.17, 0.028, 0);
+    add(combHeel, comb);
+
+    studioGroup.add(toolsGroup);
+    this.barberStandToolsGroup = toolsGroup;
+  }"""
+        _studio = _studio.replace(_method_marker, _method + "\n\n" + _method_marker, 1)
+
+    _studio3d_path.write_text(_studio, encoding="utf-8")
+
+
+_patch_barber_stand_tools_only()
