@@ -6891,30 +6891,31 @@ def _patch_arabic_default_and_registration_email():
     _i18n_path.write_text(_i18n, encoding="utf-8")
 
     _app = _app_path.read_text(encoding="utf-8")
-    _email_block = """        <div class="field-group">
-          <label class="field-label" for="reg-email">
-            <span>Email Address</span>
-            <span class="optional-tag">Optional</span>
-          </label>
-          <input class="text-input" id="reg-email" type="email" placeholder="you@example.com" autocomplete="email" />
-        </div>
-
-"""
+    import re as _arabic_re
     _email_removed_marker = "<!-- BarberDZ registration email field removed -->"
-    if _email_block in _app:
-        _app = _app.replace(_email_block, _email_removed_marker + "\n\n", 1)
+    _email_input_match = _arabic_re.search(r'<input\\b[^>]*\\bid="reg-email"[^>]*>', _app)
+    if _email_input_match:
+        _email_field_start = _app.rfind('<div class="field-group">', 0, _email_input_match.start())
+        _email_field_end = _app.find("</div>", _email_input_match.end())
+        if _email_field_start < 0 or _email_field_end < 0:
+            raise RuntimeError("Could not safely locate the registration email field container.")
+        _email_field_end += len("</div>")
+        _email_field_markup = _app[_email_field_start:_email_field_end]
+        if 'id="reg-email"' not in _email_field_markup or 'type="email"' not in _email_field_markup:
+            raise RuntimeError("The located registration field is not the expected email field.")
+        _app = _app[:_email_field_start] + _email_removed_marker + _app[_email_field_end:]
     elif 'id="reg-email"' in _app:
-        raise RuntimeError("The registration email field did not match the expected form markup.")
+        raise RuntimeError("The registration email field was not safely recognized.")
     elif _email_removed_marker not in _app:
         raise RuntimeError("Could not verify removal of the registration email field.")
 
-    _email_read_old = "  const email = document.getElementById('reg-email').value.trim();"
-    _email_read_new = "  const email = ''; // Email collection is disabled for client registration."
-    if _email_read_old in _app:
-        _app = _app.replace(_email_read_old, _email_read_new, 1)
-    elif _email_read_new not in _app:
+    _email_read_pattern = r"const email = document\\.getElementById\\('reg-email'\\)\\.value\\.trim\\(\\);"
+    _app, _email_read_count = _arabic_re.subn(
+        "const email = ''; // Email collection is disabled for client registration.",
+        _email_read_pattern, _app, count=1
+    )
+    if _email_read_count == 0 and "const email = ''; // Email collection is disabled for client registration." not in _app:
         raise RuntimeError("Could not safely remove the registration email input dependency.")
-
     _app_path.write_text(_app, encoding="utf-8")
     _logger.info("Defaulted first-time visitors to Arabic, completed client-facing Arabic phrases, and removed the registration email field without changing the registration API.")
     
