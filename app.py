@@ -7985,13 +7985,53 @@ if (IS_DEDICATED_BARBER_PORTAL) {
 .barber-portal-page #barber-modal .barber-login-minimal .text-input {
   min-height:50px; direction:rtl; text-align:right; font-family:'Alexandria',sans-serif;
 }
-.barber-portal-page #barber-modal .barber-login-password-wrap { direction:rtl; }
+.barber-portal-page #barber-modal .barber-login-password-wrap { direction:rtl; position:relative; }
 .barber-portal-page #barber-modal .barber-login-password-wrap .text-input { padding-left:48px; padding-right:14px; }
+.barber-portal-page #barber-modal .barber-login-password-wrap .pw-toggle-btn {
+  left:12px; right:auto; top:50%; transform:translateY(-50%);
+  z-index:2; width:32px; height:32px; display:grid; place-items:center;
+}
 .barber-portal-page #barber-modal .barber-login-submit {
-  width:50px; height:48px; min-height:48px; justify-self:start; padding:0;
-  font-size:24px; line-height:1; display:grid; place-items:center;
+  width:100%; height:50px; min-height:50px; justify-self:stretch; align-self:stretch;
+  box-sizing:border-box; padding:0; font-size:24px; line-height:1;
+  display:grid; place-items:center;
 }
 .barber-portal-page #barber-modal .barber-login-submit span { transform:rotate(180deg); }
+
+/* Crystal-blue diamond finish for the home-visit address card. */
+.barber-portal-page #barber-modal .booking-location-card {
+  position:relative; isolation:isolate; overflow:hidden;
+  border:1px solid rgba(143,215,255,.40); border-left:2px solid #93ddff;
+  border-radius:12px;
+  background:
+    radial-gradient(ellipse at 8% 4%, rgba(142,224,255,.24), transparent 42%),
+    radial-gradient(ellipse at 94% 100%, rgba(91,151,255,.25), transparent 48%),
+    linear-gradient(118deg, #102b50 0%, #164878 48%, #1b639c 100%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.14), 0 7px 18px rgba(2,13,31,.22);
+}
+.barber-portal-page #barber-modal .booking-location-card::before {
+  content:""; position:absolute; z-index:0; pointer-events:none;
+  width:116px; height:116px; left:-35px; top:-72px;
+  transform:rotate(45deg);
+  border:1px solid rgba(196,238,255,.20);
+  background:linear-gradient(135deg, rgba(231,249,255,.16), rgba(91,179,255,.025));
+}
+.barber-portal-page #barber-modal .booking-location-card::after {
+  content:""; position:absolute; z-index:0; inset:0; pointer-events:none;
+  background:linear-gradient(135deg, transparent 0 44%, rgba(192,235,255,.075) 44.2% 44.8%, transparent 45% 100%);
+}
+.barber-portal-page #barber-modal .booking-location-card > * { position:relative; z-index:1; }
+.barber-portal-page #barber-modal .booking-location-icon {
+  color:#e7f8ff; border:1px solid rgba(190,236,255,.28);
+  background:linear-gradient(145deg, rgba(131,220,255,.30), rgba(65,139,219,.32));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.15);
+}
+.barber-portal-page #barber-modal .booking-location-label {
+  color:#bceaff !important; letter-spacing:0; text-shadow:0 1px 3px rgba(0,16,40,.34);
+}
+.barber-portal-page #barber-modal .booking-location-value {
+  color:#f5fbff !important; font-weight:600; text-shadow:0 1px 3px rgba(0,16,40,.35);
+}
 @media (max-width:600px) {
   .barber-portal-page #barber-modal .barber-calendar-expanded-day { padding:10px; }
   .barber-portal-page #barber-modal .barber-slot-list { grid-template-columns:1fr; }
