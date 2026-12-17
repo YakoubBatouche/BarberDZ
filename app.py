@@ -8176,5 +8176,33 @@ if _visit_css_marker not in _visit_mode_css:
   background:linear-gradient(145deg,rgba(131,220,255,.30),rgba(65,139,219,.32));
   box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 4px 12px rgba(2,19,36,.25);
 }
+.visit-mode-card[data-visit-type="salon"].selected {
+  position:relative; isolation:isolate; overflow:hidden;
+  border:1px solid rgba(255,222,160,.76);
+  background:
+    radial-gradient(ellipse at 8% 4%,rgba(255,237,198,.25),transparent 42%),
+    radial-gradient(ellipse at 94% 100%,rgba(255,193,105,.24),transparent 48%),
+    linear-gradient(118deg,#49301b 0%,#91622d 48%,#bd8741 100%);
+  color:#fff8e9;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 0 0 1px rgba(255,220,157,.20),0 9px 24px rgba(43,27,10,.34);
+}
+.visit-mode-card[data-visit-type="salon"].selected::before {
+  content:""; position:absolute; z-index:0; pointer-events:none;
+  width:116px; height:116px; left:-35px; top:-72px; transform:rotate(45deg);
+  border:1px solid rgba(255,238,202,.24);
+  background:linear-gradient(135deg,rgba(255,249,229,.17),rgba(225,169,91,.035));
+}
+.visit-mode-card[data-visit-type="salon"].selected::after {
+  content:""; position:absolute; z-index:0; inset:0; pointer-events:none;
+  background:linear-gradient(135deg,transparent 0 44%,rgba(255,237,201,.085) 44.2% 44.8%,transparent 45% 100%);
+}
+.visit-mode-card[data-visit-type="salon"].selected > * { position:relative; z-index:1; }
+.visit-mode-card[data-visit-type="salon"].selected strong { color:#fffaf0; }
+.visit-mode-card[data-visit-type="salon"].selected small { color:#f4dfbb; }
+.visit-mode-card[data-visit-type="salon"].selected .visit-mode-icon {
+  border:1px solid rgba(255,231,186,.40);
+  background:linear-gradient(145deg,rgba(255,225,166,.34),rgba(176,119,50,.38));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.20),0 4px 12px rgba(45,27,9,.25);
+}
 """
     _visit_mode_css_path.write_text(_visit_mode_css, encoding="utf-8")
