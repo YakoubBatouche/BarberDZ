@@ -1,18 +1,15 @@
-from fastapi import FastAPI
-from pathlib import Path
 import base64
 import gzip
+from pathlib import Path
 
-# Keep a statically-declared FastAPI entrypoint for Vercel's framework analyzer.
+from fastapi import FastAPI
+
 app = FastAPI()
 
 _root = Path(__file__).resolve().parent
 _parts = sorted((_root / "app-source").glob("part*.b64"))
 if not _parts:
     raise RuntimeError("The bundled Barber Hacen runtime is missing.")
-# Read the chunk bytes defensively. Some Vercel function bundles can surface
-# text metadata alongside dynamically included assets; only base64 alphabet
-# characters belong to this compressed source payload.
 _base64_alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/="
 _payload_chunks = []
 for _part in _parts:
@@ -24,9 +21,6 @@ try:
 except Exception as _bundle_error:
     raise RuntimeError("The bundled Barber Hacen runtime could not be decoded.") from _bundle_error
 
-# Register the reservation-status API handlers and frontend methods before the
-# FastAPI application imports the extracted runtime. The barber dashboard calls
-# getReservationStatus() as part of its initial data load.
 _reservation_patch_anchor = (
     "patch_barber_login_stability()"
     + chr(10) + chr(10)
@@ -67,8 +61,6 @@ if _legacy_barber_login_guard not in _source:
     raise RuntimeError("Could not safely detect the legacy barber login patch.")
 _source = _source.replace(_legacy_barber_login_guard, _safe_barber_login_guard, 1)
 
-# Ensure the signed-out client modal renders its login form when the guest
-# header button is tapped. The legacy handler opened an empty modal shell.
 _legacy_guest_login_open = '''    new_open_client = """async function openClientModal() {
   if (!state.user || state.user.role !== 'client') {
     state.clientAuthMode = 'login';
@@ -89,8 +81,6 @@ if _legacy_guest_login_open in _source:
 elif _fixed_guest_login_open not in _source:
     raise RuntimeError("Could not safely patch the guest login modal renderer.")
 
-# Make the guest registration action clearly visible and comfortable to tap
-# on mobile. Keep the existing client-create-account ID and click handler.
 _legacy_guest_create_account = '''        '<div class="client-auth-switch"><span>New to Lumière?</span><button type="button" id="client-create-account">Create Account</button></div>';'''
 _visible_guest_create_account = '''        '<div class="client-auth-switch" style="display:flex;flex-direction:column;align-items:stretch;justify-content:center;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid rgba(212,175,122,.24);color:#a2aab8;font-size:13px;text-align:center;"><span>New to Lumière?</span><button type="button" class="btn btn-primary" id="client-create-account" style="display:flex;width:100%;align-items:center;justify-content:center;min-height:48px;padding:0 20px;white-space:nowrap;font-weight:700;">Create Account</button></div>';'''
 if _legacy_guest_create_account in _source:
@@ -185,7 +175,6 @@ init();"""
             _api_js = _api_js.replace(_fetch_options, _fetch_options_fresh, 1)
         _api_js_path.write_text(_api_js, encoding="utf-8")
 
-    # Low-end device optimization for the interactive 3D studio.
     _studio3d_path = _runtime_root / "static" / "js" / "studio3d.js"
     if _studio3d_path.is_file():
         _studio = _studio3d_path.read_text(encoding="utf-8")
@@ -381,8 +370,6 @@ init();"""
 
         _studio3d_path.write_text(_studio, encoding="utf-8")
 
-        # Fix the old mobile cap/monitor mismatch and restore high-density rendering
-        # on capable phones. The adaptive monitor changes only framebuffer scale.
         _studio = _studio3d_path.read_text(encoding="utf-8")
         _render_tier_old = """    this.isLowPowerMobile = this.isMobile && (
       (deviceMemory > 0 && deviceMemory <= 3) ||
@@ -434,7 +421,6 @@ init();"""
 
         _studio3d_path.write_text(_studio, encoding="utf-8")
 
-    # Let the booking controls become interactive before downloading/building Three.js.
     if _app_js_path.is_file():
         _js = _app_js_path.read_text(encoding="utf-8")
         _init_mobile_old = """async function init() {
@@ -554,7 +540,6 @@ init();"""
 
         _app_js_path.write_text(_js, encoding="utf-8")
 
-    # Reduce costly full-screen frosted-glass compositing on constrained phones.
     _css_path = _runtime_root / "static" / "css" / "styles.css"
     if _css_path.is_file():
         _css = _css_path.read_text(encoding="utf-8")
@@ -611,8 +596,6 @@ html.performance-lite .text-area {
             _css_path.write_text(_css, encoding="utf-8")
 
 
-    # Complete Arabic/French localization for customer reservations, account and loading UI.
-    # This only extends the existing phrase dictionary; it does not alter booking behavior.
     _i18n_path = _runtime_root / "static" / "js" / "i18n.js"
     if _i18n_path.is_file():
         import json as _locale_json
@@ -693,7 +676,6 @@ html.performance-lite .text-area {
             else:
                 _logger.warning("Could not locate the phrase dictionary end for Arabic UI localization.")
 
-    # Keep the customer reservation date/time and duration labels fully localized.
     if _app_js_path.is_file():
         _locale_app_js = _app_js_path.read_text(encoding="utf-8")
         _datetime_old = '${escapeHtml(formatReadableDate(b.booking_date))} at ${escapeHtml(b.booking_time)}'
@@ -711,7 +693,6 @@ html.performance-lite .text-area {
             _logger.warning("Could not locate the customer reservation duration text for localization.")
         _app_js_path.write_text(_locale_app_js, encoding="utf-8")
 
-    # Signal completion of the deferred studio load without changing chair or booking callbacks.
     if _app_js_path.is_file():
         _ready_js = _app_js_path.read_text(encoding="utf-8")
         _ready_success_old = """      if (state.sheetOpen) studio3d.setSheetOpen(true);
@@ -736,7 +717,6 @@ html.performance-lite .text-area {
             raise RuntimeError("Could not safely add the startup fallback-ready signal.")
         _app_js_path.write_text(_ready_js, encoding="utf-8")
 
-    # Premium first-load cover: hide only after document assets and the deferred studio are ready.
     _index_path = _runtime_root / "static" / "index.html"
     if _index_path.is_file():
         _index_html = _index_path.read_text(encoding="utf-8")
@@ -887,7 +867,6 @@ def _patch_chair_instruction_copy_only():
         elif _label_new not in _html:
             raise RuntimeError("Could not safely locate the existing chair instruction label.")
 
-        # Remove the standalone helper subtitle entirely, so it cannot reappear in another locale.
         _html, _subtitle_count = _chair_re.subn(
             r'\s*<span class="hero-subhint">.*?</span>',
             "",
@@ -992,8 +971,6 @@ def _patch_chair_instruction_copy_only():
 """
             _css_file.write_text(_css, encoding="utf-8")
 
-    # Keep the same cinematic chair animation, but reduce the wait before the
-    # booking sheet/notice is presented after the animation completes.
     _studio_file = _static / "js" / "studio3d.js"
     if _studio_file.is_file():
         _studio = _studio_file.read_text(encoding="utf-8")
@@ -1025,7 +1002,6 @@ def _patch_loader_brand_header_and_language_dropdown():
     if _index_path.is_file():
         _html = _index_path.read_text(encoding="utf-8")
 
-        # Reuse the exact white-scissors PWA icon in the loading screen.
         _loader_old = '<div class="barber-loader-emblem" aria-hidden="true">B</div>'
         _loader_new = '<div class="barber-loader-emblem" aria-hidden="true"><img src="/client-icon-192.png?v=black-scissors-2" alt=""></div>'
         if _loader_old in _html:
@@ -1054,7 +1030,6 @@ def _patch_loader_brand_header_and_language_dropdown():
         elif _loader_aria_new not in _html:
             raise RuntimeError("Could not safely localize the loading screen accessibility label.")
 
-        # Show only the Arabic one-line brand name in the header.
         _brand_old = '<span class="brand-text"><span class="brand-name">Barber Hacen</span><span class="brand-name-ar" lang="ar" dir="rtl">الحلاق حسان</span></span>'
         _brand_new = '<span class="brand-text"><span class="brand-name-ar" lang="ar" dir="rtl">الحلاق حسان</span></span>'
         if _brand_old in _html:
@@ -1067,7 +1042,6 @@ def _patch_loader_brand_header_and_language_dropdown():
             1,
         )
 
-        # Keep the same data-locale buttons and IDs so the existing handlers continue to work.
         _language_pattern = _brand_re.compile(
             r'<div class="language-switch" id="language-switch" role="group" aria-label="Select language">\s*(.*?)\s*</div>',
             _brand_re.S,
@@ -1090,8 +1064,6 @@ def _patch_loader_brand_header_and_language_dropdown():
 
         _index_path.write_text(_html, encoding="utf-8")
 
-    # Reparent the existing language dropdown into the dynamic action row.
-    # Its data-locale buttons were already wired by the original initI18n setup.
     _app_path = _static / "js" / "app.js"
     if _app_path.is_file():
         _app = _app_path.read_text(encoding="utf-8")
@@ -1782,7 +1754,6 @@ async def _barber_push_test(request: _BarberRequest):
 
 
 
-# Client PWA + reservation reminder push notifications.
 import asyncio as _client_push_asyncio
 import urllib.request as _client_push_urllib
 import urllib.error as _client_push_urllib_error
@@ -1815,7 +1786,6 @@ def _ensure_client_push_schema():
         if _CLIENT_PUSH_SCHEMA_READY:
             return
         _ensure_client_push_schema_once()
-        # Only mark ready after every schema statement has succeeded.
         _CLIENT_PUSH_SCHEMA_READY = True
 
 
@@ -2308,7 +2278,6 @@ async def _dispatch_client_booking_thank_you(now, private_key_path):
             subscriptions = [dict(row) for row in rows]
 
         if not subscriptions:
-            # Keep this event available for up to 24 hours in case the client enables notifications shortly after booking.
             with _barber_push_db.get_connection() as conn:
                 conn.execute("""
                     UPDATE client_push_confirmation_events
@@ -5429,8 +5398,6 @@ async def _barber_send_booking_push_middleware(request: _BarberRequest, call_nex
     )
 
 
-# Booking cancellation push notifications. These wrap the existing cancellation
-# routes; the booking handlers and their response/authorization logic stay intact.
 import re as _barber_cancel_re
 from zoneinfo import ZoneInfo as _barber_cancel_zoneinfo
 
@@ -5735,7 +5702,6 @@ async def _booking_cancellation_push_middleware(request: _BarberRequest, call_ne
     return response
 
 
-# Secondary Lumiere admin role and protected customer account management.
 def _barberdz_seed_secondary_admin():
     if getattr(module, "_barberdz_admin_seed_ready", False):
         return
@@ -6570,8 +6536,6 @@ def _patch_booking_back_and_same_day_cutoff():
 
     _app_js_path.write_text(_js, encoding="utf-8")
 
-    # Keep the primary action visually on the left and Back on the right,
-    # independently of the surrounding Arabic RTL document direction.
     _styles_path = Path("/tmp/lumiere-barber-runtime/static/css/styles.css")
     if not _styles_path.is_file():
         raise RuntimeError("Could not locate the booking stylesheet.")
@@ -6590,8 +6554,6 @@ def _patch_booking_back_and_same_day_cutoff():
 """
         _styles_path.write_text(_styles, encoding="utf-8")
 
-    # The booking API and calendar API share db.get_day_slots(). Wrap every
-    # imported reference so the rule is enforced both in the UI and on submit.
     _db_module = next(
         (
             _module for _module in list(_booking_flow_sys.modules.values())
@@ -7447,8 +7409,6 @@ def _patch_login_home_and_barber_schedule_controls():
         return _info
 
     def _get_month_availability_with_blocks(year, month):
-        # Keep the calendar query constant-time: the previous implementation
-        # fetched each date's full slot list separately (31 x several DB calls).
         _days = _db._barber_original_get_month_availability(year, month)
         if not _days:
             return _days
@@ -7580,7 +7540,6 @@ def _patch_barber_dashboard_arabic_refresh():
     _js = _js_path.read_text(encoding="utf-8")
     _js = _js.replace("const language = getLocale();", "const language = IS_DEDICATED_BARBER_PORTAL ? 'ar' : getLocale();", 1)
 
-    # Minimal login form with no extra heading, explanatory copy or visible button text.
     _render_start = _js.find("function renderBarberModal() {")
     _login_start = _js.find("    barberPanel.classList.add('login-mode');", _render_start)
     _login_end = _js.find("    bindPasswordToggles(els.barberModalBody);", _login_start)
@@ -7608,7 +7567,6 @@ def _patch_barber_dashboard_arabic_refresh():
     _js = _js.replace("submitButton.textContent = 'Signing in…';", "submitButton.textContent = 'جارٍ تسجيل الدخول…';", 1)
     _js = _js.replace("escapeHtml(err.message || 'Sign in failed. Please try again.')", "escapeHtml(barberArabicErrorMessage(err.message))", 1)
 
-    # Replace existing branded titles with the one Arabic dashboard title.
     _tick = chr(96)
     _dollar = chr(36)
     _old_title = "els.barberModalTitle.innerHTML = " + _tick + _dollar + "{UI_ICONS.shield}<span>LUMIÈRE · Barber Command Center</span>" + _tick + ";"
@@ -7619,7 +7577,6 @@ def _patch_barber_dashboard_arabic_refresh():
         1,
     )
 
-    # Calendar renderer: a date expands inside the calendar grid, and every label is Arabic.
     _builder_start = _js.find("function buildBarberScheduleHtml() {")
     _builder_end = _js.find("\nfunction bindBarberScheduleEvents()", _builder_start)
     if _builder_start < 0 or _builder_end < 0:
@@ -7680,7 +7637,6 @@ def _patch_barber_dashboard_arabic_refresh():
 }"""
     _js = _js[:_builder_start] + _builder + _js[_builder_end:]
 
-    # Use one accessible switch for each day/slot; keep the knob intact while requests run.
     _binder_start = _js.find("function bindBarberScheduleEvents() {")
     _binder_end = _js.find("\n\n\nif (!window.__barberNewBookingUiListener)", _binder_start)
     if _binder_start < 0 or _binder_end < 0:
@@ -7774,7 +7730,6 @@ def _patch_barber_dashboard_arabic_refresh():
 }"""
     _js = _js[:_binder_start] + _binder + _js[_binder_end:]
 
-    # Translate all static text on dashboard and action modals; retain user-entered names and notes.
     _arabic_runtime = r"""
 function barberArabicText(value, useFallback = false) {
   const raw = String(value == null ? '' : value);
@@ -8044,8 +7999,6 @@ if (IS_DEDICATED_BARBER_PORTAL) {
 _patch_barber_dashboard_arabic_refresh()
 
 
-# Client-facing barber profile copy and loading screen polish only.
-# This changes static dialog markup text and CSS; it does not alter handlers or app functions.
 _client_ui_index_path = Path('/tmp/lumiere-barber-runtime/static/index.html')
 if not _client_ui_index_path.is_file():
     raise RuntimeError('Could not locate the client homepage for the barber profile/loading-screen update.')
@@ -8125,3 +8078,39 @@ if 'id="barber-profile-loader-polish"' not in _client_ui_html:
     _client_ui_html = _client_ui_html.replace('</head>', _client_ui_style + '</head>', 1)
 _client_ui_index_path.write_text(_client_ui_html, encoding='utf-8')
 
+
+
+_client_booking_app_js_path = Path("/tmp/lumiere-barber-runtime/static/js/app.js")
+if _client_booking_app_js_path.is_file():
+    _client_booking_app_js = _client_booking_app_js_path.read_text(encoding="utf-8")
+    _client_booking_titles = [
+        (
+            'els.clientModalTitle.innerHTML = `${UI_ICONS.user}<span>Client Account & Bookings</span>`;',
+            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>حجوزاتي</span>`;',
+        ),
+        (
+            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>My Bookings (${state.myBookings.length})</span>`;',
+            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>حجوزاتي</span>`;',
+        ),
+        (
+            "els.clientModalTitle.innerHTML = '<span>My Bookings</span>';",
+            "els.clientModalTitle.innerHTML = '<span>حجوزاتي</span>';",
+        ),
+    ]
+    for _old_title, _new_title in _client_booking_titles:
+        if _client_booking_app_js.count(_old_title) != 1:
+            raise RuntimeError("Could not safely update one client bookings modal title.")
+        _client_booking_app_js = _client_booking_app_js.replace(_old_title, _new_title, 1)
+    _client_booking_app_js_path.write_text(_client_booking_app_js, encoding="utf-8")
+
+_client_booking_i18n_path = Path("/tmp/lumiere-barber-runtime/static/js/i18n.js")
+if _client_booking_i18n_path.is_file():
+    _client_booking_i18n = _client_booking_i18n_path.read_text(encoding="utf-8")
+    _client_booking_i18n_anchor = "  'My Bookings': ['Mes réservations', 'حجوزاتي'],"
+    _client_booking_i18n_entry = _client_booking_i18n_anchor + chr(10) + "  'Reserve Your Chair': ['Réservez votre fauteuil', 'احجز كرسيك'],"
+    if _client_booking_i18n_anchor not in _client_booking_i18n:
+        if "'Reserve Your Chair':" not in _client_booking_i18n:
+            raise RuntimeError("Could not locate the client booking translations.")
+    elif "'Reserve Your Chair':" not in _client_booking_i18n:
+        _client_booking_i18n = _client_booking_i18n.replace(_client_booking_i18n_anchor, _client_booking_i18n_entry, 1)
+    _client_booking_i18n_path.write_text(_client_booking_i18n, encoding="utf-8")
