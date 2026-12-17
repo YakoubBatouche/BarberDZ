@@ -7021,3 +7021,501 @@ def _patch_logout_confirmation_execution():
 
 
 _patch_logout_confirmation_execution()
+
+
+def _patch_login_home_and_barber_schedule_controls():
+    """Close the standalone login modal and add date-specific barber slot controls."""
+    import logging as _schedule_logging
+    import sys as _schedule_sys
+    from datetime import date as _schedule_date
+
+    _logger = _schedule_logging.getLogger("barber.schedule-controls")
+    _runtime = Path("/tmp/lumiere-barber-runtime/static")
+    _app_js_path = _runtime / "js" / "app.js"
+    _api_js_path = _runtime / "js" / "api.js"
+    _css_path = _runtime / "css" / "styles.css"
+    if not _app_js_path.is_file() or not _api_js_path.is_file() or not _css_path.is_file():
+        raise RuntimeError("Could not locate the client, API, and stylesheet assets for schedule controls.")
+
+    _js = _app_js_path.read_text(encoding="utf-8")
+    _login_old = """        setToken(res.token);
+        state.user = res.user;
+        state.clientBookingsLoading = true;
+        renderClientModal();
+        await loadMyBookings();
+        state.clientBookingsLoading = false;
+        renderTopBar();
+        renderClientModal();"""
+    _login_new = """        setToken(res.token);
+        state.user = res.user;
+        closeModal(els.clientModal);
+        state.clientBookingsLoading = false;
+        renderTopBar();
+        loadMyBookings().catch((error) => console.warn('Could not preload client bookings after sign-in.', error));
+        showToast('Signed in successfully.');"""
+    if _login_old in _js:
+        _js = _js.replace(_login_old, _login_new, 1)
+    elif _login_new not in _js:
+        raise RuntimeError("Could not safely update the standalone client sign-in success flow.")
+
+    _state_old = "  barberCalDays: [],"
+    _state_new = """  barberCalDays: [],
+  barberSelectedDate: '',
+  barberSelectedDaySlots: null,
+  barberSelectedSlotsLoading: false,"""
+    if _state_old in _js:
+        _js = _js.replace(_state_old, _state_new, 1)
+    elif _state_new not in _js:
+        raise RuntimeError("Could not safely add the selected-date schedule state.")
+
+    _build_start = _js.find("function buildBarberScheduleHtml() {")
+    _bind_start = _js.find("function bindBarberScheduleEvents() {", _build_start)
+    if _build_start < 0 or _bind_start < 0:
+        raise RuntimeError("Could not locate the barber schedule calendar renderer.")
+    _new_builder = r"""function buildBarberScheduleHtml() {
+  const monthLabel = MONTH_NAMES[state.barberCalMonth - 1] + ' ' + state.barberCalYear;
+  const firstWeekday = state.barberCalDays.length > 0 ? state.barberCalDays[0].weekday : 0;
+  let daysHtml = '';
+  for (let i = 0; i < firstWeekday; i++) daysHtml += '<div class="cal-day empty"></div>';
+
+  for (const d of state.barberCalDays) {
+    const cls = ['cal-day'];
+    if (d.is_past) cls.push('past');
+    else if (d.is_manual_closed) cls.push('closed');
+    else if (d.is_fully_booked) cls.push('selected');
+    if (d.date === state.barberSelectedDate) cls.push('selected-day');
+
+    const tag = d.is_past ? '' : d.is_manual_closed ? 'Closed' : d.is_fully_booked ? 'Full' : (d.available_count + ' open');
+    daysHtml += '<button type="button" class="' + cls.join(' ') + '" data-select-day="' + d.date + '" aria-pressed="' + (d.date === state.barberSelectedDate ? 'true' : 'false') + '"' + (d.is_past ? ' disabled' : '') + '>' +
+      '<span class="day-num">' + d.day + '</span>' +
+      (tag ? '<span class="day-tag">' + tag + '</span>' : '') +
+      '</button>';
+  }
+
+  const selectedDate = state.barberSelectedDate;
+  let detailHtml = '<div class="barber-day-detail barber-day-empty"><span class="barber-day-detail-kicker">DAILY AVAILABILITY</span><p>Select a date on the calendar to manage its opening hours.</p></div>';
+  if (selectedDate && state.barberSelectedSlotsLoading) {
+    detailHtml = '<div class="barber-day-detail barber-day-empty"><span class="ui-spinner" aria-hidden="true"></span><p>Loading the selected date...</p></div>';
+  } else if (selectedDate && state.barberSelectedDaySlots) {
+    const dayInfo = state.barberSelectedDaySlots;
+    const dateLabel = new Date(selectedDate + 'T12:00:00').toLocaleDateString(undefined, {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+    });
+    const isDayClosed = Boolean(dayInfo.is_manual_closed);
+    const stateLabel = isDayClosed ? 'Day closed' : (dayInfo.is_fully_booked ? 'No times available' : 'Day open');
+    const labels = { available: 'Available', blocked: 'Turned off', booked: 'Booked', past: 'Passed', closed: 'Day closed' };
+    const slotRows = (dayInfo.slots || []).map((slot) => {
+      const statusLabel = labels[slot.status] || slot.status;
+      const locked = ['booked', 'past', 'closed'].includes(slot.status);
+      const action = locked
+        ? '<span class="barber-slot-locked">' + statusLabel + '</span>'
+        : '<button type="button" class="barber-slot-action ' + (slot.status === 'blocked' ? 'is-off' : '') + '" data-toggle-slot="' + selectedDate + '" data-slot-time="' + slot.time + '">' + (slot.status === 'blocked' ? 'Turn on' : 'Turn off') + '</button>';
+      return '<div class="barber-slot-row">' +
+        '<span class="barber-slot-time">' + slot.time + '</span>' +
+        '<span class="barber-slot-status status-' + slot.status + '">' + statusLabel + '</span>' +
+        action + '</div>';
+    }).join('');
+
+    detailHtml = '<section class="barber-day-detail">' +
+      '<div class="barber-day-detail-head"><div>' +
+      '<span class="barber-day-detail-kicker">SELECTED DATE</span>' +
+      '<h3>' + dateLabel + '</h3>' +
+      '<p>' + dayInfo.available_count + ' available time' + (dayInfo.available_count === 1 ? '' : 's') + '</p>' +
+      '</div><span class="barber-day-state ' + (isDayClosed ? 'is-closed' : 'is-open') + '">' + stateLabel + '</span></div>' +
+      '<div class="barber-day-detail-actions"><span>Studio availability</span>' +
+      '<button type="button" id="bcal-toggle-selected-day" class="barber-day-toggle ' + (isDayClosed ? 'is-open' : 'is-closed') + '">' + (isDayClosed ? 'Reopen this day' : 'Close this day') + '</button></div>' +
+      '<div class="barber-slot-list">' + slotRows + '</div></section>';
+  }
+
+  return '<p class="sheet-subtitle">Choose a date to manage its hours. You can close the whole day or turn off individual time slots.</p>' +
+    '<div class="calendar-card">' +
+    '<div class="calendar-nav">' +
+    '<button class="cal-nav-btn" id="bcal-prev" type="button">' + UI_ICONS.chevLeft + '</button>' +
+    '<span class="calendar-month-label">' + monthLabel + '</span>' +
+    '<button class="cal-nav-btn" id="bcal-next" type="button">' + UI_ICONS.chevRight + '</button>' +
+    '</div><div class="calendar-weekdays">' +
+    '<span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span>' +
+    '</div><div class="calendar-grid">' + daysHtml + '</div></div>' + detailHtml;
+}"""
+    _js = _js[:_build_start] + _new_builder + "\n\n" + _js[_bind_start:]
+
+    _bind_start = _js.find("function bindBarberScheduleEvents() {")
+    _bind_end = _js.find("\n\n\nif (!window.__barberNewBookingUiListener)", _bind_start)
+    if _bind_start < 0 or _bind_end < 0:
+        raise RuntimeError("Could not safely locate the barber schedule event handlers.")
+    _new_binder = r"""function bindBarberScheduleEvents() {
+  document.getElementById('bcal-prev').addEventListener('click', async () => {
+    state.barberCalMonth -= 1;
+    if (state.barberCalMonth < 1) {
+      state.barberCalMonth = 12;
+      state.barberCalYear -= 1;
+    }
+    state.barberSelectedDate = '';
+    state.barberSelectedDaySlots = null;
+    state.barberSelectedSlotsLoading = false;
+    await refreshBarberData();
+    renderBarberModal();
+  });
+
+  document.getElementById('bcal-next').addEventListener('click', async () => {
+    state.barberCalMonth += 1;
+    if (state.barberCalMonth > 12) {
+      state.barberCalMonth = 1;
+      state.barberCalYear += 1;
+    }
+    state.barberSelectedDate = '';
+    state.barberSelectedDaySlots = null;
+    state.barberSelectedSlotsLoading = false;
+    await refreshBarberData();
+    renderBarberModal();
+  });
+
+  els.barberModalBody.querySelectorAll('[data-select-day]:not(:disabled)').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const selectedDate = btn.dataset.selectDay;
+      state.barberSelectedDate = selectedDate;
+      state.barberSelectedDaySlots = null;
+      state.barberSelectedSlotsLoading = true;
+      renderBarberModal();
+      try {
+        const result = await api.getSlots(selectedDate);
+        if (state.barberSelectedDate === selectedDate) {
+          state.barberSelectedDaySlots = result;
+        }
+      } catch (error) {
+        showToast(error.message || 'Could not load this date.', true);
+      } finally {
+        if (state.barberSelectedDate === selectedDate) {
+          state.barberSelectedSlotsLoading = false;
+          renderBarberModal();
+        }
+      }
+    });
+  });
+
+  const dayToggle = document.getElementById('bcal-toggle-selected-day');
+  if (dayToggle) {
+    dayToggle.addEventListener('click', async () => {
+      const selectedDate = state.barberSelectedDate;
+      if (!selectedDate) return;
+      setButtonLoading(dayToggle, 'Updating...');
+      try {
+        const result = await api.barberToggleClosedDay(selectedDate, 'Closed by Barber');
+        await refreshBarberData();
+        state.barberSelectedDaySlots = await api.getSlots(selectedDate);
+        state.barberSelectedSlotsLoading = false;
+        renderBarberModal();
+        showToast(result.is_manual_closed ? (selectedDate + ' marked Closed.') : (selectedDate + ' reopened.'));
+      } catch (error) {
+        restoreButton(dayToggle);
+        showToast(error.message || 'Could not update this date.', true);
+      }
+    });
+  }
+
+  els.barberModalBody.querySelectorAll('[data-toggle-slot]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const selectedDate = btn.dataset.toggleSlot;
+      const selectedTime = btn.dataset.slotTime;
+      setButtonLoading(btn, 'Saving...');
+      try {
+        const result = await api.barberToggleBlockedSlot(selectedDate, selectedTime);
+        await refreshBarberData();
+        state.barberSelectedDate = selectedDate;
+        state.barberSelectedDaySlots = await api.getSlots(selectedDate);
+        state.barberSelectedSlotsLoading = false;
+        renderBarberModal();
+        showToast(result.is_blocked ? (selectedTime + ' turned off.') : (selectedTime + ' is available again.'));
+      } catch (error) {
+        restoreButton(btn);
+        showToast(error.message || 'Could not update this time slot.', true);
+      }
+    });
+  });
+}"""
+    _js = _js[:_bind_start] + _new_binder + _js[_bind_end:]
+    _app_js_path.write_text(_js, encoding="utf-8")
+
+    _api_js = _api_js_path.read_text(encoding="utf-8")
+    _api_old = """  barberToggleClosedDay: (date, reason) =>
+    request('/api/barber/closed-days/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ date, reason }),
+    }),"""
+    _api_new = _api_old + """
+  barberToggleBlockedSlot: (date, time) =>
+    request('/api/barber/blocked-slots/toggle', {
+      method: 'POST',
+      body: JSON.stringify({ date, time }),
+    }),"""
+    if _api_old in _api_js:
+        _api_js = _api_js.replace(_api_old, _api_new, 1)
+    elif "barberToggleBlockedSlot: (date, time)" not in _api_js:
+        raise RuntimeError("Could not safely add the blocked-time API client method.")
+    _api_js_path.write_text(_api_js, encoding="utf-8")
+
+    _css = _css_path.read_text(encoding="utf-8")
+    _css_marker = "/* Barber day and time availability controls */"
+    if _css_marker not in _css:
+        _css += r"""
+
+/* Barber day and time availability controls */
+.barber-day-detail {
+  margin-top: 18px;
+  padding: 20px;
+  border: 1px solid rgba(212, 175, 122, .2);
+  border-radius: 18px;
+  background: linear-gradient(145deg, rgba(25, 32, 42, .94), rgba(15, 20, 28, .96));
+}
+.barber-day-detail-head,
+.barber-day-detail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+.barber-day-detail-kicker {
+  display: block;
+  color: #c7a779;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .15em;
+}
+.barber-day-detail-head h3 {
+  margin: 6px 0 4px;
+  color: #f2eee7;
+  font-size: 18px;
+  font-weight: 700;
+}
+.barber-day-detail-head p,
+.barber-day-detail-actions > span {
+  margin: 0;
+  color: #9ba5b3;
+  font-size: 12px;
+}
+.barber-day-state,
+.barber-slot-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: rgba(148, 163, 184, .12);
+  color: #cbd5e1;
+}
+.barber-day-state.is-open,
+.barber-slot-status.status-available {
+  background: rgba(45, 184, 132, .12);
+  color: #73d7aa;
+}
+.barber-day-state.is-closed,
+.barber-slot-status.status-blocked,
+.barber-slot-status.status-closed {
+  background: rgba(220, 91, 91, .12);
+  color: #f19b9b;
+}
+.barber-slot-status.status-booked {
+  background: rgba(212, 175, 122, .14);
+  color: #e6c99c;
+}
+.barber-day-detail-actions {
+  margin: 18px 0 14px;
+  padding: 14px 0;
+  border-top: 1px solid rgba(212, 175, 122, .14);
+  border-bottom: 1px solid rgba(212, 175, 122, .14);
+}
+.barber-day-toggle,
+.barber-slot-action {
+  min-height: 34px;
+  padding: 0 13px;
+  border: 1px solid rgba(212, 175, 122, .32);
+  border-radius: 10px;
+  background: rgba(212, 175, 122, .1);
+  color: #e7c99b;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.barber-day-toggle.is-open,
+.barber-slot-action.is-off {
+  border-color: rgba(75, 190, 145, .32);
+  background: rgba(75, 190, 145, .1);
+  color: #83d6b0;
+}
+.barber-slot-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 9px;
+}
+.barber-slot-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 54px;
+  padding: 8px 10px;
+  border: 1px solid rgba(148, 163, 184, .12);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .025);
+}
+.barber-slot-time {
+  color: #f3eee5;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+.barber-slot-locked {
+  color: #8994a3;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.barber-slot-action {
+  min-height: 30px;
+  padding: 0 10px;
+}
+.barber-day-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  color: #9ba5b3;
+}
+.barber-day-empty p { margin: 0; font-size: 13px; }
+.cal-day.selected-day {
+  outline: 2px solid #d4af7a;
+  outline-offset: 2px;
+}
+@media (max-width: 600px) {
+  .barber-day-detail { padding: 15px; }
+  .barber-day-detail-head { align-items: flex-start; flex-direction: column; }
+  .barber-day-detail-actions { align-items: flex-start; flex-direction: column; }
+  .barber-slot-list { grid-template-columns: 1fr; }
+}
+"""
+        _css_path.write_text(_css, encoding="utf-8")
+
+    _db = _schedule_sys.modules.get("db")
+    _server = _schedule_sys.modules.get("server")
+    _application = _schedule_sys.modules.get("application")
+    if _db is None or _server is None or _application is None:
+        raise RuntimeError("Could not locate the loaded BarberDZ API modules.")
+    if not hasattr(_db, "_barber_original_get_day_slots"):
+        _db._barber_original_get_day_slots = _db.get_day_slots
+        _db._barber_original_get_month_availability = _db.get_month_availability
+
+    _schema_ready = False
+
+    def _ensure_blocked_slots_table():
+        nonlocal _schema_ready
+        if _schema_ready:
+            return
+        with _db.get_connection() as _conn:
+            _conn.execute(
+                """CREATE TABLE IF NOT EXISTS barber_blocked_slots (
+                    booking_date TEXT NOT NULL,
+                    booking_time TEXT NOT NULL,
+                    PRIMARY KEY (booking_date, booking_time)
+                )"""
+            )
+        _schema_ready = True
+
+    def _get_day_slots_with_blocks(target_date_str):
+        _ensure_blocked_slots_table()
+        _info = _db._barber_original_get_day_slots(target_date_str)
+        with _db.get_connection() as _conn:
+            _rows = _conn.execute(
+                "SELECT booking_time FROM barber_blocked_slots WHERE booking_date = ?",
+                (target_date_str,),
+            ).fetchall()
+        _blocked = {str(_row["booking_time"]) for _row in _rows}
+        for _slot in _info.get("slots", []):
+            if _slot.get("time") in _blocked and _slot.get("status") == "available":
+                _slot["available"] = False
+                _slot["status"] = "blocked"
+        _available_count = sum(1 for _slot in _info.get("slots", []) if _slot.get("status") == "available")
+        _info["available_count"] = _available_count
+        _is_past = bool(_info.get("is_past"))
+        _is_manual_closed = bool(_info.get("is_manual_closed"))
+        _is_fully_booked = (not _is_past) and (not _is_manual_closed) and (_available_count == 0)
+        _info["is_fully_booked"] = _is_fully_booked
+        _info["is_closed"] = _is_past or _is_manual_closed or _is_fully_booked
+        if _is_fully_booked and not _info.get("closed_reason"):
+            _info["closed_reason"] = "No available time slots"
+        return _info
+
+    def _get_month_availability_with_blocks(year, month):
+        _days = _db._barber_original_get_month_availability(year, month)
+        for _day in _days:
+            _info = _get_day_slots_with_blocks(_day["date"])
+            _day["available_count"] = _info["available_count"]
+            _day["is_fully_booked"] = _info["is_fully_booked"]
+            _day["is_closed"] = _info["is_closed"]
+            if _info.get("closed_reason"):
+                _day["reason"] = _info["closed_reason"]
+        return _days
+
+    _db.get_day_slots = _get_day_slots_with_blocks
+    _db.get_month_availability = _get_month_availability_with_blocks
+    _server.get_day_slots = _get_day_slots_with_blocks
+    _server.get_month_availability = _get_month_availability_with_blocks
+
+    async def _handle_barber_toggle_blocked_slot(_request):
+        _server.require_barber(_request)
+        _data = await _server.read_json(_request)
+        _target_date = str(_data.get("date", "")).strip()
+        _target_time = str(_data.get("time", "")).strip()
+        try:
+            _schedule_date.fromisoformat(_target_date)
+        except Exception:
+            return _server.json_error("Invalid date format. Expected YYYY-MM-DD.")
+        if _target_time not in _db.STUDIO_SLOTS:
+            return _server.json_error("Invalid time slot.")
+
+        _info = _get_day_slots_with_blocks(_target_date)
+        _slot = next((_item for _item in _info.get("slots", []) if _item.get("time") == _target_time), None)
+        if not _slot or _slot.get("status") not in {"available", "blocked"}:
+            return _server.json_error("Only future, unbooked time slots can be changed.", status=409)
+
+        with _db.get_connection() as _conn:
+            _existing = _conn.execute(
+                "SELECT booking_time FROM barber_blocked_slots WHERE booking_date = ? AND booking_time = ?",
+                (_target_date, _target_time),
+            ).fetchone()
+            if _existing:
+                _conn.execute(
+                    "DELETE FROM barber_blocked_slots WHERE booking_date = ? AND booking_time = ?",
+                    (_target_date, _target_time),
+                )
+                _is_blocked = False
+            else:
+                _conn.execute(
+                    "INSERT INTO barber_blocked_slots (booking_date, booking_time) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                    (_target_date, _target_time),
+                )
+                _is_blocked = True
+
+        return _server.web.json_response({
+            "ok": True,
+            "date": _target_date,
+            "time": _target_time,
+            "is_blocked": _is_blocked,
+        })
+
+    _route_path = "/api/barber/blocked-slots/toggle"
+    _existing_paths = {getattr(_route, "path", None) for _route in getattr(app, "routes", [])}
+    if _route_path not in _existing_paths:
+        app.add_api_route(
+            _route_path,
+            _application._route(_handle_barber_toggle_blocked_slot),
+            methods=["POST"],
+        )
+
+    _logger.info("Standalone login now returns to the home page; barber date and per-time availability controls are enabled.")
+
+
+_patch_login_home_and_barber_schedule_controls()
