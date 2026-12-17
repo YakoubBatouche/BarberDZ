@@ -6515,14 +6515,6 @@ def _patch_booking_back_and_same_day_cutoff():
     _footer_with_back = '''    <div class="footer-actions">
       <button
         type="button"
-        class="btn btn-ghost"
-        id="step1-back-btn"
-      >
-        <span aria-hidden="true">←</span>
-        <span>Back</span>
-      </button>
-      <button
-        type="button"
         class="btn btn-primary"
         id="step1-next-btn"'''
     if 'id="step1-back-btn"' not in _js:
@@ -6546,7 +6538,54 @@ def _patch_booking_back_and_same_day_cutoff():
             raise RuntimeError("Could not safely attach the booking Back button handler.")
         _js = _js.replace(_back_listener_marker, _back_listener + _back_listener_marker, 1)
 
+    _service_footer_old = '''    <div class="footer-actions">
+      <button type="button" class="btn btn-ghost" id="step2-back-btn">Back</button>
+      <button
+        type="button"
+        class="btn btn-primary"
+        id="book-now-btn"
+        ${chosen.length === 0 || state.isSubmitting ? 'disabled' : ''}
+      >
+        <span>${state.isSubmitting ? 'Booking...' : 'Book Now'}</span>
+      </button>
+    </div>'''
+    _service_footer_new = '''    <div class="footer-actions">
+      <button
+        type="button"
+        class="btn btn-primary"
+        id="book-now-btn"
+        ${chosen.length === 0 || state.isSubmitting ? 'disabled' : ''}
+      >
+        <span>${state.isSubmitting ? 'Booking...' : 'Book Now'}</span>
+      </button>
+      <button type="button" class="btn btn-ghost" id="step2-back-btn">Back</button>
+    </div>'''
+    if 'id="book-now-btn"' in _js and _js.find('id="step2-back-btn"') < _js.find('id="book-now-btn"'):
+        if _service_footer_old not in _js:
+            raise RuntimeError("Could not safely locate the services footer buttons.")
+        _js = _js.replace(_service_footer_old, _service_footer_new, 1)
+
     _app_js_path.write_text(_js, encoding="utf-8")
+
+    # Keep the primary action visually on the left and Back on the right,
+    # independently of the surrounding Arabic RTL document direction.
+    _styles_path = Path("/tmp/lumiere-barber-runtime/static/css/styles.css")
+    if not _styles_path.is_file():
+        raise RuntimeError("Could not locate the booking stylesheet.")
+    _styles = _styles_path.read_text(encoding="utf-8")
+    _layout_marker = "/* BarberDZ booking action order: primary left, back right */"
+    if _layout_marker not in _styles:
+        _styles += """
+/* BarberDZ booking action order: primary left, back right */
+.footer-actions {
+  direction: ltr;
+  flex-direction: row;
+}
+.footer-actions > button {
+  direction: rtl;
+}
+"""
+        _styles_path.write_text(_styles, encoding="utf-8")
 
     # The booking API and calendar API share db.get_day_slots(). Wrap every
     # imported reference so the rule is enforced both in the UI and on submit.
