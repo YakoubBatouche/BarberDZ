@@ -8781,9 +8781,10 @@ def _visit_modes_add_locked_badge(source, marker, badge):
     return source[:_close] + badge + source[_close:]
 
 
-_visit_lock_badge = '<span class="visit-mode-lock-badge"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="8" rx="2"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg><span>مغلق مؤقتًا</span></span>'
-_visit_modes_app_js = _visit_modes_add_locked_badge(_visit_modes_app_js, 'data-visit-type="salon"', _visit_lock_badge)
-_visit_modes_app_js = _visit_modes_add_locked_badge(_visit_modes_app_js, 'data-visit-type="domicile"', _visit_lock_badge)
+_visit_salon_lock_badge = """${!salonEnabled ? '<span class="visit-mode-lock-badge"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="8" rx="2"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg><span>مغلق مؤقتًا</span></span>' : ''}"""
+_visit_home_lock_badge = """${!homeEnabled ? '<span class="visit-mode-lock-badge"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="8" rx="2"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg><span>مغلق مؤقتًا</span></span>' : ''}"""
+_visit_modes_app_js = _visit_modes_add_locked_badge(_visit_modes_app_js, 'data-visit-type="salon"', _visit_salon_lock_badge)
+_visit_modes_app_js = _visit_modes_add_locked_badge(_visit_modes_app_js, 'data-visit-type="domicile"', _visit_home_lock_badge)
 _visit_modes_app_js_path.write_text(_visit_modes_app_js, encoding="utf-8")
 
 
