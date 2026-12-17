@@ -7907,6 +7907,12 @@ if (IS_DEDICATED_BARBER_PORTAL) {
   document.body.setAttribute('dir', 'rtl');
 }
 """
+    _arabic_runtime = _arabic_runtime.replace(
+        r"  let translated = normalized.replace(/\s+at\s+/gi, ' في ').replace(/\bmin\b/gi, 'دقيقة').replace(/\bDZD\b/gi, 'دج');",
+        r"  let translated = normalized.replace(/\s+at\s+/gi, ' في ').replace(/\bmin\b/gi, 'دقيقة').replace(/\bDZD\b/gi, 'دج').replace(/\bSalon\b/gi, 'الصالون').replace(/\bHome\b/gi, 'المنزل');",
+        1,
+    )
+    _js = _js.replace("els.barberModalClose.setAttribute('aria-label', 'Sign out');", "els.barberModalClose.setAttribute('aria-label', 'تسجيل الخروج');", 1)
     _js += "\n" + _arabic_runtime
 
     _dollar = chr(36)
