@@ -6246,7 +6246,9 @@ def _patch_client_booking_experience_and_barber_profile():
   border-radius: 999px;
   color: #e5dfd5;
   background: rgba(255,255,255,.055);
-  font: 700 12px/1.2 inherit;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
   cursor: pointer;
   transition: border-color .18s ease, background .18s ease, transform .18s ease;
 }
@@ -6362,7 +6364,7 @@ def _patch_client_booking_experience_and_barber_profile():
       element.getAttribute('data-action') || '',
       element.textContent || ''
     ].join(' ').toLowerCase();
-    return /(logout|log\\s*out|sign\\s*out|déconnexion|deconnexion|تسجيل\\s*الخروج)/i.test(clues)
+    return /(logout|log\s*out|sign\s*out|déconnexion|deconnexion|تسجيل\s*الخروج)/i.test(clues)
       ? element
       : null;
   }
@@ -6386,7 +6388,7 @@ def _patch_client_booking_experience_and_barber_profile():
       element.getAttribute('data-booking-date') ||
       element.getAttribute('data-day') || '';
     const label = (element.getAttribute('aria-label') || element.textContent || '').trim();
-    return rawDate || /^\\d{1,2}$/.test(label) || /\\b\\d{4}-\\d{2}-\\d{2}\\b/.test(label)
+    return rawDate || /^\d{1,2}$/.test(label) || /\b\d{4}-\d{2}-\d{2}\b/.test(label)
       ? element
       : null;
   }
@@ -6407,7 +6409,7 @@ def _patch_client_booking_experience_and_barber_profile():
         if (!visible(element) || element.disabled) return false;
         const label = (element.getAttribute('data-time') || element.textContent || '').trim();
         const classes = String(element.className || '').toLowerCase();
-        return /^([01]?\\d|2[0-3]):[0-5]\\d/.test(label) ||
+        return /^([01]?\d|2[0-3]):[0-5]\d/.test(label) ||
           Boolean(element.getAttribute('data-time')) ||
           /time-slot|slot-time/.test(classes);
       });
