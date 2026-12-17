@@ -6909,12 +6909,11 @@ def _patch_arabic_default_and_registration_email():
     elif _email_removed_marker not in _app:
         raise RuntimeError("Could not verify removal of the registration email field.")
 
-    _email_read_pattern = r"const email = document\.getElementById\('reg-email'\)\.value\.trim\(\);"
-    _app, _email_read_count = _arabic_re.subn(
-        "const email = ''; // Email collection is disabled for client registration.",
-        _email_read_pattern, _app, count=1
-    )
-    if _email_read_count == 0 and "const email = ''; // Email collection is disabled for client registration." not in _app:
+    _email_read_old = "const email = document.getElementById('reg-email').value.trim();"
+    _email_read_new = "const email = ''; // Email collection is disabled for client registration."
+    if _email_read_old in _app:
+        _app = _app.replace(_email_read_old, _email_read_new, 1)
+    elif _email_read_new not in _app:
         raise RuntimeError("Could not safely remove the registration email input dependency.")
     _app_path.write_text(_app, encoding="utf-8")
     _logger.info("Defaulted first-time visitors to Arabic, completed client-facing Arabic phrases, and removed the registration email field without changing the registration API.")
