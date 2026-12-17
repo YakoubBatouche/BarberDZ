@@ -6850,7 +6850,7 @@ def _patch_arabic_default_and_registration_email():
     elif _active_new not in _i18n:
         raise RuntimeError("Could not safely initialize the language engine in Arabic.")
 
-    _phrase_marker = "  'Sun': ['Dim', 'الأحد'],\n};"
+    _phrase_marker = "  'Fri': ['Ven', 'الجمعة'], 'Sat': ['Sam', 'السبت'], 'Sun': ['Dim', 'الأحد'],\n};"
     _extra_phrases = """  'Your Lumière session': ['Votre session Lumière', 'جلسة حسابك'],
   'Log out?': ['Voulez-vous vous déconnecter ?', 'هل تريد تسجيل الخروج؟'],
   'Are you sure you want to log out of your account?': ['Voulez-vous vraiment vous déconnecter de votre compte ?', 'هل أنت متأكد من رغبتك في تسجيل الخروج من حسابك؟'],
