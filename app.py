@@ -7447,14 +7447,52 @@ def _patch_login_home_and_barber_schedule_controls():
         return _info
 
     def _get_month_availability_with_blocks(year, month):
+        # Keep the calendar query constant-time: the previous implementation
+        # fetched each date's full slot list separately (31 x several DB calls).
         _days = _db._barber_original_get_month_availability(year, month)
+        if not _days:
+            return _days
+
+        _start_date = _days[0]["date"]
+        _end_date = _days[-1]["date"]
+        _ensure_blocked_slots_table()
+        with _db.get_connection() as _conn:
+            _blocked_rows = _conn.execute(
+                """SELECT blocked.booking_date, blocked.booking_time
+                   FROM barber_blocked_slots AS blocked
+                   LEFT JOIN bookings AS booking
+                     ON booking.booking_date = blocked.booking_date
+                    AND booking.booking_time = blocked.booking_time
+                    AND booking.status = 'confirmed'
+                   WHERE blocked.booking_date BETWEEN ? AND ?
+                     AND booking.id IS NULL""",
+                (_start_date, _end_date),
+            ).fetchall()
+
+        _blocked_by_day = {}
+        for _row in _blocked_rows:
+            _blocked_by_day.setdefault(str(_row["booking_date"]), set()).add(str(_row["booking_time"]))
+
+        _today = _db.date.today()
+        _now_hhmm = _db.datetime.now().strftime("%H:%M")
+        _valid_slots = set(_db.STUDIO_SLOTS)
         for _day in _days:
-            _info = _get_day_slots_with_blocks(_day["date"])
-            _day["available_count"] = _info["available_count"]
-            _day["is_fully_booked"] = _info["is_fully_booked"]
-            _day["is_closed"] = _info["is_closed"]
-            if _info.get("closed_reason"):
-                _day["reason"] = _info["closed_reason"]
+            if _day.get("is_past") or _day.get("is_manual_closed"):
+                continue
+
+            _blocked_times = _blocked_by_day.get(_day["date"], set()) & _valid_slots
+            if _day.get("is_today"):
+                _blocked_times = {slot for slot in _blocked_times if slot > _now_hhmm}
+
+            if _blocked_times:
+                _day["available_count"] = max(0, int(_day.get("available_count", 0)) - len(_blocked_times))
+
+            _is_fully_booked = int(_day.get("available_count", 0)) == 0
+            _day["is_fully_booked"] = _is_fully_booked
+            _day["is_closed"] = bool(_day.get("is_past") or _day.get("is_manual_closed") or _is_fully_booked)
+            if _is_fully_booked and not _day.get("is_manual_closed"):
+                _day["reason"] = "No available time slots"
+
         return _days
 
     _db.get_day_slots = _get_day_slots_with_blocks
