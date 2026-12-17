@@ -8141,6 +8141,40 @@ if _client_booking_app_js_path.is_file():
         _client_booking_app_js = _client_booking_app_js.replace(_old_title, _new_title, 1)
     _client_booking_app_js_path.write_text(_client_booking_app_js, encoding="utf-8")
 
+    _client_booking_title_guard = r"""
+(() => {
+  const title = document.getElementById('client-modal-title');
+  if (!title || title.dataset.bookingsTitleGuard === 'true') return;
+
+  const enforceBookingsTitle = () => {
+    if (title.textContent.replace(/\\s+/g, '') === 'حجوزاتي') {
+      title.setAttribute('aria-label', 'حجوزاتي');
+      return;
+    }
+
+    const calendarIcon = title.querySelector('svg');
+    const label = document.createElement('span');
+    label.textContent = 'حجوزاتي';
+    title.replaceChildren();
+    if (calendarIcon) title.appendChild(calendarIcon);
+    title.appendChild(label);
+    title.setAttribute('aria-label', 'حجوزاتي');
+  };
+
+  title.dataset.bookingsTitleGuard = 'true';
+  enforceBookingsTitle();
+  new MutationObserver(enforceBookingsTitle).observe(title, {
+    childList: true,
+    subtree: true,
+    characterData: true
+  });
+})();
+"""
+    if "data-bookings-title-guard" not in _client_booking_app_js and "bookingsTitleGuard" not in _client_booking_app_js:
+        _client_booking_app_js += "\n" + _client_booking_title_guard
+        _client_booking_app_js_path.write_text(_client_booking_app_js, encoding="utf-8")
+
+
 _client_booking_i18n_path = Path("/tmp/lumiere-barber-runtime/static/js/i18n.js")
 if _client_booking_i18n_path.is_file():
     _client_booking_i18n = _client_booking_i18n_path.read_text(encoding="utf-8")
