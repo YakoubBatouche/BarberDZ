@@ -6814,3 +6814,106 @@ def _patch_barber_stand_tools_only():
 
 
 _patch_barber_stand_tools_only()
+
+
+
+def _patch_arabic_default_and_registration_email():
+    """Use Arabic as the first-visit locale, complete client-facing phrases, and hide registration email."""
+    import logging as _arabic_patch_logging
+
+    _logger = _arabic_patch_logging.getLogger("barber.arabic-default")
+    _static = Path("/tmp/lumiere-barber-runtime/static")
+    _i18n_path = _static / "js" / "i18n.js"
+    _app_path = _static / "js" / "app.js"
+    if not _i18n_path.is_file() or not _app_path.is_file():
+        raise RuntimeError("Could not locate the language and registration assets.")
+
+    _i18n = _i18n_path.read_text(encoding="utf-8")
+    _fallback_old = "    return ['en', 'fr', 'ar'].includes(stored) ? stored : 'en';"
+    _fallback_new = "    return ['en', 'fr', 'ar'].includes(stored) ? stored : 'ar';"
+    if _fallback_old in _i18n:
+        _i18n = _i18n.replace(_fallback_old, _fallback_new, 1)
+    elif _fallback_new not in _i18n:
+        raise RuntimeError("Could not safely set Arabic as the default language.")
+
+    _catch_old = "  } catch {\n    return 'en';\n  }\n}"
+    _catch_new = "  } catch {\n    return 'ar';\n  }\n}"
+    if _catch_old in _i18n:
+        _i18n = _i18n.replace(_catch_old, _catch_new, 1)
+    elif _catch_new not in _i18n:
+        raise RuntimeError("Could not safely set the fallback language to Arabic.")
+
+    _active_old = "let activeLocale = 'en';"
+    _active_new = "let activeLocale = 'ar';"
+    if _active_old in _i18n:
+        _i18n = _i18n.replace(_active_old, _active_new, 1)
+    elif _active_new not in _i18n:
+        raise RuntimeError("Could not safely initialize the language engine in Arabic.")
+
+    _phrase_marker = "  'Sun': ['Dim', 'الأحد'],\n};"
+    _extra_phrases = """  'Your Lumière session': ['Votre session Lumière', 'جلسة حسابك'],
+  'Log out?': ['Voulez-vous vous déconnecter ?', 'هل تريد تسجيل الخروج؟'],
+  'Are you sure you want to log out of your account?': ['Voulez-vous vraiment vous déconnecter de votre compte ?', 'هل أنت متأكد من رغبتك في تسجيل الخروج من حسابك؟'],
+  'Log out': ['Se déconnecter', 'تسجيل الخروج'],
+  'Meet your barber': ['Rencontrez votre barbier', 'تعرّف على حلاقك'],
+  'Barber at Lumière': ['Barbier chez Lumière', 'حلاق في صالون لوميير'],
+  'A personal, detail-focused approach to men’s grooming. Every appointment is shaped around your preferred style, with care and attention from the first consultation to the final finish.': ['Une approche personnelle et minutieuse du soin masculin. Chaque rendez-vous est adapté à votre style, avec attention du premier échange jusqu’à la finition.', 'نهج شخصي ودقيق للعناية بمظهر الرجل. نحرص على أن يكون كل موعد مناسباً لأسلوبك، مع الاهتمام بكل التفاصيل من الاستشارة الأولى حتى اللمسات النهائية.'],
+  'Close': ['Fermer', 'إغلاق'],
+  'Loading your reservations...': ['Chargement de vos réservations...', 'جارٍ تحميل حجوزاتك...'],
+  'Your bookings': ['Vos réservations', 'حجوزاتك'],
+  'My Reservations': ['Mes réservations', 'حجوزاتي'],
+  'History': ['Historique', 'السجل'],
+  'You have no active reservations.': ['Vous n’avez aucune réservation active.', 'ليس لديك أي حجوزات نشطة حالياً.'],
+  'Your completed and cancelled bookings will appear here.': ['Vos réservations terminées et annulées apparaîtront ici.', 'ستظهر حجوزاتك المكتملة والملغاة هنا.'],
+  'You have no barber sessions yet.': ['Vous n’avez pas encore de rendez-vous chez le barbier.', 'ليس لديك أي مواعيد حلاقة بعد.'],
+  'No bookings match this filter.': ['Aucune réservation ne correspond à ce filtre.', 'لا توجد حجوزات تطابق هذا التصفية.'],
+  'Confirmed': ['Confirmée', 'مؤكد'],
+  'Cancelled by Barber': ['Annulée par le barbier', 'ألغاه الحلاق'],
+  'e.g. 0612345678': ['Ex. : 0612345678', 'مثال: 0612345678'],
+  'Re-enter phone number': ['Saisissez à nouveau le numéro', 'أعد إدخال رقم الهاتف'],
+  'Enter your phone number': ['Saisissez votre numéro de téléphone', 'أدخل رقم هاتفك'],
+  'No reservations yet.': ['Aucune réservation pour le moment.', 'لا توجد حجوزات بعد.'],
+  'No history yet.': ['Aucun historique pour le moment.', 'لا يوجد سجل حجوزات بعد.'],
+  'Reservation details': ['Détails de la réservation', 'تفاصيل الحجز'],
+  'Booking details': ['Détails du rendez-vous', 'تفاصيل الموعد'],
+"""
+    if _extra_phrases.strip().splitlines()[0] not in _i18n:
+        if _phrase_marker not in _i18n:
+            raise RuntimeError("Could not safely extend the Arabic and French phrase dictionary.")
+        _i18n = _i18n.replace(
+            _phrase_marker,
+            "  'Sun': ['Dim', 'الأحد'],\n" + _extra_phrases + "};",
+            1,
+        )
+    _i18n_path.write_text(_i18n, encoding="utf-8")
+
+    _app = _app_path.read_text(encoding="utf-8")
+    _email_block = """        <div class="field-group">
+          <label class="field-label" for="reg-email">
+            <span>Email Address</span>
+            <span class="optional-tag">Optional</span>
+          </label>
+          <input class="text-input" id="reg-email" type="email" placeholder="you@example.com" autocomplete="email" />
+        </div>
+
+"""
+    _email_removed_marker = "/* BarberDZ registration email field removed */"
+    if _email_block in _app:
+        _app = _app.replace(_email_block, _email_removed_marker + "\n\n", 1)
+    elif 'id="reg-email"' in _app:
+        raise RuntimeError("The registration email field did not match the expected form markup.")
+    elif _email_removed_marker not in _app:
+        raise RuntimeError("Could not verify removal of the registration email field.")
+
+    _email_read_old = "  const email = document.getElementById('reg-email').value.trim();"
+    _email_read_new = "  const email = ''; // Email collection is disabled for client registration."
+    if _email_read_old in _app:
+        _app = _app.replace(_email_read_old, _email_read_new, 1)
+    elif _email_read_new not in _app:
+        raise RuntimeError("Could not safely remove the registration email input dependency.")
+
+    _app_path.write_text(_app, encoding="utf-8")
+    _logger.info("Defaulted first-time visitors to Arabic, completed client-facing Arabic phrases, and removed the registration email field without changing the registration API.")
+    
+
+_patch_arabic_default_and_registration_email()
