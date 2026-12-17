@@ -991,6 +991,44 @@ def _patch_chair_instruction_copy_only():
 
 _patch_chair_instruction_copy_only()
 
+def _patch_persistent_mobile_booking_cta_visibility():
+    from pathlib import Path as _CtaPath
+    _css_path = _CtaPath("/tmp/lumiere-barber-runtime/static/css/styles.css")
+    if not _css_path.is_file():
+        return
+    _css = _css_path.read_text(encoding="utf-8")
+    _marker = "/* Keep the booking call-to-action visible and tappable on touch devices */"
+    if _marker not in _css:
+        _css += """
+
+/* Keep the booking call-to-action visible and tappable on touch devices */
+#chair-cta-btn.chair-cta-pill {
+  display:inline-flex !important;
+  opacity:1 !important;
+  visibility:visible !important;
+  pointer-events:auto !important;
+  cursor:pointer !important;
+}
+#chair-cta-btn.chair-cta-pill[aria-hidden="true"] {
+  display:inline-flex !important;
+  opacity:1 !important;
+  visibility:visible !important;
+}
+@media (hover:none), (pointer:coarse), (max-width:680px) {
+  #chair-cta-btn.chair-cta-pill {
+    display:inline-flex !important;
+    opacity:1 !important;
+    visibility:visible !important;
+    pointer-events:auto !important;
+    -webkit-tap-highlight-color:transparent;
+  }
+}
+"""
+        _css_path.write_text(_css, encoding="utf-8")
+
+
+_patch_persistent_mobile_booking_cta_visibility()
+
 
 def _patch_loader_brand_header_and_language_dropdown():
     """Visual-only site chrome updates; preserve all existing language and booking handlers."""
@@ -8972,30 +9010,32 @@ if _visit_modes_css_marker not in _visit_modes_css:
   .reservation-modes-panel { padding:13px; }
   .reservation-mode-card { min-height:0; }
   .visit-mode-card.is-locked .visit-mode-lock-badge {
-    display:flex;
-    width:100%;
-    max-width:100%;
-    min-width:0;
+    display:inline-flex !important;
+    width:max-content !important;
+    min-width:max-content !important;
+    max-width:calc(100% - 20px) !important;
     box-sizing:border-box;
-    align-self:stretch;
+    flex:0 0 auto !important;
+    flex-shrink:0 !important;
+    align-self:flex-start !important;
     align-items:center;
     justify-content:center;
     flex-direction:row;
     flex-wrap:nowrap;
     gap:7px;
-    padding:8px 12px;
-    white-space:nowrap;
+    padding:7px 12px;
+    white-space:nowrap !important;
     direction:rtl;
     text-align:center;
     line-height:1.5;
   }
   .visit-mode-card.is-locked .visit-mode-lock-badge span {
-    display:inline;
-    flex:0 1 auto;
-    min-width:0;
-    white-space:nowrap;
-    word-break:keep-all;
-    overflow-wrap:normal;
+    display:inline-block !important;
+    flex:0 0 auto !important;
+    min-width:max-content !important;
+    white-space:nowrap !important;
+    word-break:normal !important;
+    overflow-wrap:normal !important;
   }
   .visit-mode-card.is-locked .visit-mode-lock-badge svg {
     flex:0 0 13px;
