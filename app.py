@@ -7399,11 +7399,9 @@ def _patch_login_home_and_barber_schedule_controls():
 """
         _css_path.write_text(_css, encoding="utf-8")
 
-    _db = _schedule_sys.modules.get("db")
-    _server = _schedule_sys.modules.get("server")
-    _application = _schedule_sys.modules.get("application")
-    if _db is None or _server is None or _application is None:
-        raise RuntimeError("Could not locate the loaded BarberDZ API modules.")
+    import db as _db
+    import server as _server
+    import application as _application
     if not hasattr(_db, "_barber_original_get_day_slots"):
         _db._barber_original_get_day_slots = _db.get_day_slots
         _db._barber_original_get_month_availability = _db.get_month_availability
