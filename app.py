@@ -6451,11 +6451,24 @@ def _patch_client_booking_experience_and_barber_profile():
       return;
     }
 
+    // Only the actual barber-name element (or a clickable control whose
+    // complete label is exactly the barber name) may open the profile dialog.
+    // Never inspect broad ancestor text: dropdowns and their options can contain
+    // similar words and must keep their native selection behaviour.
     const profileTarget = target.closest(
-      '[data-barber-profile], [data-barber-name], .brand-text, .brand-name, .brand-name-ar, a, button, [role="button"]'
+      '[data-barber-profile], [data-barber-name], .brand-text, .brand-name, .brand-name-ar'
     );
-    const profileLabel = (profileTarget || target).textContent || '';
-    if (/(hassan|hacen|حسان|حسن)/i.test(profileLabel)) {
+    const profileLabel = (profileTarget?.getAttribute('aria-label') ||
+      profileTarget?.getAttribute('title') ||
+      profileTarget?.textContent || '').replace(/\s+/g, ' ').trim();
+    const clickedControl = target.closest('a, button, [role="button"]');
+    const controlLabel = (clickedControl?.getAttribute('aria-label') ||
+      clickedControl?.getAttribute('title') ||
+      clickedControl?.textContent || '').replace(/\s+/g, ' ').trim();
+    const isExplicitProfileTrigger = Boolean(profileTarget) &&
+      /(hassan|hacen|حسان|حسن)/i.test(profileLabel);
+    const isExactNameControl = /^(hassan|hacen|حسان|حسن)$/i.test(controlLabel);
+    if (isExplicitProfileTrigger || isExactNameControl) {
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation();
