@@ -9079,3 +9079,169 @@ if _visit_modes_css_marker not in _visit_modes_css:
     _visit_modes_css_path.write_text(_visit_modes_css, encoding="utf-8")
 
 _barberdz_visit_modes_initialized = True
+
+
+_BALADIYA_BACKEND_APP_JS = Path("/tmp/lumiere-barber-runtime/static/js/app.js").read_text(encoding="utf-8")
+_BALADIYA_BACKEND_MATCH = re.search(r"const ALGIERS_MUNICIPALITIES\s*=\s*(\[.*?\]);", _BALADIYA_BACKEND_APP_JS, re.S)
+if not _BALADIYA_BACKEND_MATCH:
+    raise RuntimeError("Existing customer municipality list is missing.")
+_BALADIYA_BACKEND_ITEMS = json.loads(_BALADIYA_BACKEND_MATCH.group(1))
+_BALADIYA_BACKEND_MAP = {str(item["value"]): item for item in _BALADIYA_BACKEND_ITEMS}
+
+
+def _barberdz_read_municipality_settings(conn):
+    keys = list(_BALADIYA_BACKEND_MAP)
+    placeholders = ",".join("?" for _ in keys)
+    rows = conn.execute(
+        f"SELECT setting_key, setting_value FROM studio_settings WHERE setting_key IN ({placeholders})",
+        [f"baladiya:{key}" for key in keys],
+    ).fetchall()
+    stored = {}
+    for row in rows:
+        try:
+            stored[str(row["setting_key"])] = json.loads(str(row["setting_value"]))
+        except Exception:
+            stored[str(row["setting_key"])] = {}
+    result = []
+    for key, item in _BALADIYA_BACKEND_MAP.items():
+        value = stored.get(f"baladiya:{key}", {})
+        if not isinstance(value, dict):
+            value = {}
+        try:
+            fee = max(0, min(100000, int(round(float(value.get("fee", 0))))))
+        except Exception:
+            fee = 0
+        result.append({
+            "value": key,
+            "ar": item.get("ar", key),
+            "fr": item.get("fr", key),
+            "en": item.get("en", key),
+            "enabled": value.get("enabled", True) is not False,
+            "fee": fee,
+        })
+    return result
+
+
+def _barberdz_write_municipality_setting(conn, value, enabled, fee):
+    setting_key = f"baladiya:{value}"
+    setting_value = json.dumps({"enabled": bool(enabled), "fee": int(fee)}, ensure_ascii=False)
+    now_iso = _visit_modes_datetime.now().isoformat(timespec="seconds")
+    if _barber_push_db.is_postgres():
+        conn.execute(
+            "INSERT INTO studio_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = EXCLUDED.updated_at",
+            (setting_key, setting_value, now_iso),
+        )
+    else:
+        conn.execute(
+            "INSERT OR REPLACE INTO studio_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)",
+            (setting_key, setting_value, now_iso),
+        )
+
+
+@app.get("/api/reservations/municipalities")
+async def _barberdz_get_municipalities(request: _BarberRequest):
+    with _barber_push_db.get_connection() as conn:
+        municipalities = _barberdz_read_municipality_settings(conn)
+    return _BarberJSONResponse({"ok": True, "municipalities": municipalities})
+
+
+@app.post("/api/barber/municipalities")
+async def _barberdz_update_municipality(request: _BarberRequest):
+    _barberdz_require_reservation_manager(request)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        return _BarberJSONResponse({"ok": False, "error": "Invalid municipality settings."}, status_code=400)
+    key = str(data.get("municipality", "")).strip().lower()
+    if key not in _BALADIYA_BACKEND_MAP:
+        return _BarberJSONResponse({"ok": False, "error": "Unknown municipality."}, status_code=400)
+    enabled = data.get("enabled")
+    if not isinstance(enabled, bool):
+        return _BarberJSONResponse({"ok": False, "error": "A valid availability state is required."}, status_code=400)
+    try:
+        fee_number = float(data.get("fee", 0))
+        if not fee_number.is_integer() or fee_number < 0 or fee_number > 100000:
+            raise ValueError
+        fee = int(fee_number)
+    except (TypeError, ValueError, OverflowError):
+        return _BarberJSONResponse({"ok": False, "error": "The municipality fee must be between 0 and 100000 DZD."}, status_code=400)
+    with _barber_push_db.get_connection() as conn:
+        _barberdz_write_municipality_setting(conn, key, enabled, fee)
+    return _BarberJSONResponse({"ok": True, "municipality": key, "enabled": enabled, "fee": fee})
+
+
+_BALADIYA_BOOKING_ROUTE = next(
+    (
+        route_item for route_item in app.routes
+        if getattr(route_item, "path", None) == "/api/bookings"
+        and "POST" in (getattr(route_item, "methods", None) or set())
+        and hasattr(route_item, "dependant")
+    ),
+    None,
+)
+if _BALADIYA_BOOKING_ROUTE is None:
+    raise RuntimeError("Customer booking route not found for municipality pricing.")
+if not getattr(_BALADIYA_BOOKING_ROUTE, "_barberdz_baladiyat_priced", False):
+    _BALADIYA_PREVIOUS_BOOKING_HANDLER = _BALADIYA_BOOKING_ROUTE.dependant.call
+
+    async def _barberdz_apply_municipality_fee_to_booking(request: _BarberRequest):
+        try:
+            booking_input = await request.json()
+        except Exception:
+            booking_input = {}
+        municipality_key = str((booking_input or {}).get("visit_municipality", "")).strip().lower()
+        municipality_fee = 0
+        municipality_label = ""
+        if str((booking_input or {}).get("visit_type", "salon")).strip().lower() == "domicile":
+            if municipality_key not in _BALADIYA_BACKEND_MAP:
+                return _BarberJSONResponse({"ok": False, "error": "يرجى اختيار بلدية صحيحة من القائمة."}, status_code=400)
+            with _barber_push_db.get_connection() as conn:
+                municipality_config = next(
+                    (row for row in _barberdz_read_municipality_settings(conn) if row["value"] == municipality_key),
+                    None,
+                )
+            if not municipality_config or not municipality_config["enabled"]:
+                return _BarberJSONResponse({"ok": False, "error": "الزيارات المنزلية غير متاحة في هذه البلدية حاليًا. يرجى اختيار بلدية أخرى."}, status_code=409)
+            municipality_fee = int(municipality_config["fee"])
+            municipality_label = str(_BALADIYA_BACKEND_MAP[municipality_key].get("ar", municipality_key))
+
+        booking_response = await _BALADIYA_PREVIOUS_BOOKING_HANDLER(request)
+        if getattr(booking_response, "status_code", 0) != 201:
+            return booking_response
+        try:
+            payload = json.loads(booking_response.body)
+            booking_record = payload.get("booking") or {}
+            booking_record["municipality_fee"] = municipality_fee
+            booking_record["municipality"] = municipality_key
+            booking_record["municipality_label"] = municipality_label
+            if municipality_fee:
+                booking_id = int(booking_record.get("id") or 0)
+                if not booking_id:
+                    return booking_response
+                updated_at = _visit_modes_datetime.now().isoformat(timespec="seconds")
+                with _barber_push_db.get_connection() as conn:
+                    conn.execute(
+                        "UPDATE bookings SET total_price = COALESCE(total_price, 0) + ?, updated_at = ? WHERE id = ?",
+                        (municipality_fee, updated_at, booking_id),
+                    )
+                    saved_total = conn.execute(
+                        "SELECT total_price FROM bookings WHERE id = ?",
+                        (booking_id,),
+                    ).fetchone()
+                if not saved_total:
+                    return booking_response
+                booking_record["total_price"] = float(saved_total["total_price"])
+            payload["booking"] = booking_record
+            return _BarberJSONResponse(payload, status_code=201)
+        except Exception:
+            return booking_response
+
+    _barberdz_apply_municipality_fee_to_booking.__name__ = "barberdz_apply_municipality_fee_to_booking"
+    _BALADIYA_BOOKING_ROUTE.endpoint = _barberdz_apply_municipality_fee_to_booking
+    _BALADIYA_BOOKING_ROUTE.dependant.call = _barberdz_apply_municipality_fee_to_booking
+    _BALADIYA_BOOKING_ROUTE._barberdz_baladiyat_priced = True
+
+_barberdz_baladiyat_initialized = True
