@@ -6493,6 +6493,129 @@ def _patch_client_booking_experience_and_barber_profile():
 _patch_client_booking_experience_and_barber_profile()
 
 
+def _patch_booking_back_and_same_day_cutoff():
+    """Return to the visit-type step and enforce a two-hour same-day booking lead time."""
+    import datetime as _booking_datetime
+    import logging as _booking_flow_logging
+    import sys as _booking_flow_sys
+    from zoneinfo import ZoneInfo as _BookingZoneInfo
+
+    _logger = _booking_flow_logging.getLogger("barber.booking-flow")
+    _app_js_path = Path("/tmp/lumiere-barber-runtime/static/js/app.js")
+    if not _app_js_path.is_file():
+        raise RuntimeError("Could not locate the booking flow JavaScript.")
+
+    _js = _app_js_path.read_text(encoding="utf-8")
+
+    _footer_marker = '''    <div class="footer-actions">
+      <button
+        type="button"
+        class="btn btn-primary"
+        id="step1-next-btn"'''
+    _footer_with_back = '''    <div class="footer-actions">
+      <button
+        type="button"
+        class="btn btn-ghost"
+        id="step1-back-btn"
+      >
+        <span aria-hidden="true">←</span>
+        <span>Back</span>
+      </button>
+      <button
+        type="button"
+        class="btn btn-primary"
+        id="step1-next-btn"'''
+    if 'id="step1-back-btn"' not in _js:
+        if _js.count(_footer_marker) != 1:
+            raise RuntimeError("Could not safely locate the date/time step footer.")
+        _js = _js.replace(_footer_marker, _footer_with_back, 1)
+
+    _back_listener_marker = "  const retryCalendarBtn = document.getElementById('cal-retry-btn');"
+    _back_listener = '''  const backToVisitBtn = document.getElementById('step1-back-btn');
+  if (backToVisitBtn) {
+    backToVisitBtn.addEventListener('click', () => {
+      state.step = 1;
+      state.visitStepComplete = false;
+      renderSheet();
+    });
+  }
+
+'''
+    if "const backToVisitBtn = document.getElementById('step1-back-btn');" not in _js:
+        if _js.count(_back_listener_marker) != 1:
+            raise RuntimeError("Could not safely attach the booking Back button handler.")
+        _js = _js.replace(_back_listener_marker, _back_listener + _back_listener_marker, 1)
+
+    _app_js_path.write_text(_js, encoding="utf-8")
+
+    # The booking API and calendar API share db.get_day_slots(). Wrap every
+    # imported reference so the rule is enforced both in the UI and on submit.
+    _db_module = next(
+        (
+            _module for _module in list(_booking_flow_sys.modules.values())
+            if _module is not None
+            and str(getattr(_module, "__file__", "")).endswith("/db.py")
+            and callable(getattr(_module, "get_day_slots", None))
+        ),
+        None,
+    )
+    if _db_module is None:
+        raise RuntimeError("Could not locate the loaded booking availability module.")
+
+    _original_get_day_slots = _db_module.get_day_slots
+    if not getattr(_original_get_day_slots, "_barberdz_two_hour_same_day_guard", False):
+        def _get_day_slots_with_two_hour_cutoff(target_date_str):
+            _availability = _original_get_day_slots(target_date_str)
+            try:
+                _local_now = _booking_datetime.datetime.now(
+                    _BookingZoneInfo("Africa/Algiers")
+                )
+                _target_date = _booking_datetime.date.fromisoformat(str(target_date_str))
+            except (TypeError, ValueError):
+                return _availability
+
+            if _target_date != _local_now.date():
+                return _availability
+
+            _cutoff = _local_now + _booking_datetime.timedelta(hours=2)
+            _slots = _availability.get("slots", []) if isinstance(_availability, dict) else []
+            for _slot in _slots:
+                if not isinstance(_slot, dict):
+                    continue
+                try:
+                    _slot_clock = _booking_datetime.datetime.strptime(
+                        str(_slot.get("time", "")).strip(), "%H:%M"
+                    ).time()
+                    _slot_datetime = _booking_datetime.datetime.combine(
+                        _local_now.date(), _slot_clock, tzinfo=_local_now.tzinfo
+                    )
+                except ValueError:
+                    continue
+
+                if _slot_datetime < _cutoff and _slot.get("available"):
+                    _slot["available"] = False
+                    _slot["status"] = "past"
+
+            if isinstance(_availability, dict) and "available_count" in _availability:
+                _availability["available_count"] = sum(
+                    1 for _slot in _slots
+                    if isinstance(_slot, dict) and _slot.get("available")
+                )
+            return _availability
+
+        _get_day_slots_with_two_hour_cutoff._barberdz_two_hour_same_day_guard = True
+
+        for _module in list(_booking_flow_sys.modules.values()):
+            if _module is not None and getattr(_module, "get_day_slots", None) is _original_get_day_slots:
+                setattr(_module, "get_day_slots", _get_day_slots_with_two_hour_cutoff)
+        _db_module.get_day_slots = _get_day_slots_with_two_hour_cutoff
+
+    _logger.info("Added Back to visit selection and enforced a two-hour same-day booking cutoff in Africa/Algiers time.")
+
+
+_patch_booking_back_and_same_day_cutoff()
+
+
 def _patch_barber_stand_tools_only():
     """Replace only the small props on the console with recognizable barber tools."""
     _studio3d_path = Path("/tmp/lumiere-barber-runtime/static/js/studio3d.js")
