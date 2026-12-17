@@ -6850,7 +6850,6 @@ def _patch_arabic_default_and_registration_email():
     elif _active_new not in _i18n:
         raise RuntimeError("Could not safely initialize the language engine in Arabic.")
 
-    _phrase_marker = "  'Fri': ['Ven', 'الجمعة'], 'Sat': ['Sam', 'السبت'], 'Sun': ['Dim', 'الأحد'],\n};"
     _extra_phrases = """  'Your Lumière session': ['Votre session Lumière', 'جلسة حسابك'],
   'Log out?': ['Voulez-vous vous déconnecter ?', 'هل تريد تسجيل الخروج؟'],
   'Are you sure you want to log out of your account?': ['Voulez-vous vraiment vous déconnecter de votre compte ?', 'هل أنت متأكد من رغبتك في تسجيل الخروج من حسابك؟'],
@@ -6866,7 +6865,7 @@ def _patch_arabic_default_and_registration_email():
   'You have no active reservations.': ['Vous n’avez aucune réservation active.', 'ليس لديك أي حجوزات نشطة حالياً.'],
   'Your completed and cancelled bookings will appear here.': ['Vos réservations terminées et annulées apparaîtront ici.', 'ستظهر حجوزاتك المكتملة والملغاة هنا.'],
   'You have no barber sessions yet.': ['Vous n’avez pas encore de rendez-vous chez le barbier.', 'ليس لديك أي مواعيد حلاقة بعد.'],
-  'No bookings match this filter.': ['Aucune réservation ne correspond à ce filtre.', 'لا توجد حجوزات تطابق هذا التصفية.'],
+  'No bookings match this filter.': ['Aucune réservation ne correspond à ce filtre.', 'لا توجد حجوزات تطابق عامل التصفية هذا.'],
   'Confirmed': ['Confirmée', 'مؤكد'],
   'Cancelled by Barber': ['Annulée par le barbier', 'ألغاه الحلاق'],
   'e.g. 0612345678': ['Ex. : 0612345678', 'مثال: 0612345678'],
@@ -6877,13 +6876,17 @@ def _patch_arabic_default_and_registration_email():
   'Reservation details': ['Détails de la réservation', 'تفاصيل الحجز'],
   'Booking details': ['Détails du rendez-vous', 'تفاصيل الموعد'],
 """
-    if _extra_phrases.strip().splitlines()[0] not in _i18n:
-        if _phrase_marker not in _i18n:
+    if "'Your Lumière session':" not in _i18n:
+        _sorter_marker = "\nconst SORTED_PHRASES = Object.entries(PHRASES)"
+        _sorter_position = _i18n.find(_sorter_marker)
+        _dictionary_end = _i18n.rfind("\n};", 0, _sorter_position)
+        if _sorter_position < 0 or _dictionary_end < 0:
             raise RuntimeError("Could not safely extend the Arabic and French phrase dictionary.")
-        _i18n = _i18n.replace(
-            _phrase_marker,
-            "  'Sun': ['Dim', 'الأحد'],\n" + _extra_phrases + "};",
-            1,
+        _i18n = (
+            _i18n[:_dictionary_end]
+            + "\n"
+            + _extra_phrases
+            + _i18n[_dictionary_end:]
         )
     _i18n_path.write_text(_i18n, encoding="utf-8")
 
@@ -6897,7 +6900,7 @@ def _patch_arabic_default_and_registration_email():
         </div>
 
 """
-    _email_removed_marker = "/* BarberDZ registration email field removed */"
+    _email_removed_marker = "<!-- BarberDZ registration email field removed -->"
     if _email_block in _app:
         _app = _app.replace(_email_block, _email_removed_marker + "\n\n", 1)
     elif 'id="reg-email"' in _app:
