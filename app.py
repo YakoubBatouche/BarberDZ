@@ -6123,3 +6123,356 @@ function bindBarberAdminAccountsEvents() {
 
 
 _patch_barber_admin_dashboard_assets()
+
+
+def _patch_client_booking_experience_and_barber_profile():
+    """Add isolated client UX enhancements without changing booking or auth logic."""
+    import logging as _client_ux_logging
+
+    _logger = _client_ux_logging.getLogger("barber.client-ux")
+    _static = Path("/tmp/lumiere-barber-runtime/static")
+    _index_path = _static / "index.html"
+    _css_path = _static / "css" / "styles.css"
+
+    if not _index_path.is_file() or not _css_path.is_file():
+        raise RuntimeError("Could not locate the client page assets for the requested UX improvements.")
+
+    _css = _css_path.read_text(encoding="utf-8")
+    _css_marker = "/* BarberDZ booking scroll, logout confirmation and Hassan profile */"
+    if _css_marker not in _css:
+        _css += r"""
+/* BarberDZ booking scroll, logout confirmation and Hassan profile */
+.bdz-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000000;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  background: rgba(2, 4, 8, .78);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  animation: bdzDialogFade .18s ease-out both;
+}
+.bdz-dialog {
+  position: relative;
+  width: min(440px, 100%);
+  max-height: min(86vh, 720px);
+  overflow: auto;
+  padding: 34px 30px 28px;
+  border: 1px solid rgba(212, 175, 122, .28);
+  border-radius: 22px;
+  color: #f4eee5;
+  background: linear-gradient(155deg, rgba(25, 27, 32, .98), rgba(9, 11, 15, .985));
+  box-shadow: 0 28px 90px rgba(0, 0, 0, .58), inset 0 1px 0 rgba(255,255,255,.055);
+  text-align: center;
+  animation: bdzDialogRise .22s cubic-bezier(.2,.75,.25,1) both;
+}
+.bdz-dialog-close {
+  position: absolute;
+  top: 13px;
+  inset-inline-end: 13px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid rgba(255,255,255,.1);
+  border-radius: 50%;
+  color: #d7d0c5;
+  background: rgba(255,255,255,.045);
+  font-size: 20px;
+  cursor: pointer;
+}
+.bdz-dialog-emblem {
+  display: grid;
+  width: 58px;
+  height: 58px;
+  place-items: center;
+  margin: 0 auto 17px;
+  border: 1px solid rgba(212, 175, 122, .44);
+  border-radius: 18px;
+  color: #e5c18d;
+  background: linear-gradient(145deg, rgba(212,175,122,.2), rgba(212,175,122,.045));
+  box-shadow: 0 0 34px rgba(212,175,122,.1);
+  font-family: Georgia, serif;
+  font-size: 25px;
+  font-weight: 700;
+}
+.bdz-dialog-eyebrow {
+  margin: 0 0 8px;
+  color: #d4af7a;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+}
+.bdz-dialog h2 {
+  margin: 0 0 9px;
+  color: #f7f1e8;
+  font-family: var(--font-display, Georgia, serif);
+  font-size: clamp(25px, 5vw, 31px);
+  font-weight: 600;
+  letter-spacing: .015em;
+}
+.bdz-dialog-role {
+  margin: 0 0 17px;
+  color: #d9b987;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.bdz-dialog-copy {
+  margin: 0 auto;
+  max-width: 340px;
+  color: #b9b5ad;
+  font-size: 13px;
+  line-height: 1.8;
+}
+.bdz-dialog-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 25px;
+}
+.bdz-dialog-btn {
+  display: inline-flex;
+  min-width: 116px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 18px;
+  border: 1px solid rgba(255,255,255,.13);
+  border-radius: 999px;
+  color: #e5dfd5;
+  background: rgba(255,255,255,.055);
+  font: 700 12px/1.2 inherit;
+  cursor: pointer;
+  transition: border-color .18s ease, background .18s ease, transform .18s ease;
+}
+.bdz-dialog-btn:hover { transform: translateY(-1px); border-color: rgba(212,175,122,.4); }
+.bdz-dialog-btn.primary {
+  border-color: rgba(212,175,122,.65);
+  color: #17130d;
+  background: linear-gradient(135deg, #e7c895, #c99b60);
+  box-shadow: 0 7px 22px rgba(196,151,88,.18);
+}
+.bdz-dialog-btn.danger {
+  border-color: rgba(194,105,88,.45);
+  color: #fff1eb;
+  background: linear-gradient(135deg, #9c5548, #71392f);
+}
+@keyframes bdzDialogFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes bdzDialogRise { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (max-width: 480px) {
+  .bdz-dialog { padding: 32px 22px 23px; border-radius: 19px; }
+  .bdz-dialog-actions { gap: 8px; }
+  .bdz-dialog-btn { min-width: 0; flex: 1 1 0; padding: 0 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bdz-dialog-backdrop, .bdz-dialog { animation: none !important; }
+  .bdz-dialog-btn { transition: none !important; }
+}
+"""
+        _css_path.write_text(_css, encoding="utf-8")
+
+    _html = _index_path.read_text(encoding="utf-8")
+    _script_marker = '<script id="barberdz-interaction-patch">'
+    if _script_marker not in _html:
+        _script = r"""<script id="barberdz-interaction-patch">
+(() => {
+  if (window.__barberDZInteractionPatchInstalled) return;
+  window.__barberDZInteractionPatchInstalled = true;
+
+  const visible = (element) => {
+    if (!element) return false;
+    const style = window.getComputedStyle(element);
+    return style.display !== 'none' && style.visibility !== 'hidden' &&
+      (element.offsetWidth > 0 || element.offsetHeight > 0 || element.getClientRects().length > 0);
+  };
+
+  function showDialog(kind, trigger) {
+    const existing = document.getElementById('bdz-interaction-dialog');
+    if (existing) existing.remove();
+
+    const isLogout = kind === 'logout';
+    const overlay = document.createElement('div');
+    overlay.id = 'bdz-interaction-dialog';
+    overlay.className = 'bdz-dialog-backdrop';
+    overlay.innerHTML = isLogout
+      ? '<section class="bdz-dialog" role="dialog" aria-modal="true" aria-labelledby="bdz-dialog-title">' +
+          '<button type="button" class="bdz-dialog-close" data-bdz-close aria-label="Close">×</button>' +
+          '<div class="bdz-dialog-emblem" aria-hidden="true">↗</div>' +
+          '<p class="bdz-dialog-eyebrow">Your Lumière session</p>' +
+          '<h2 id="bdz-dialog-title">Log out?</h2>' +
+          '<p class="bdz-dialog-copy">Are you sure you want to log out of your account?</p>' +
+          '<div class="bdz-dialog-actions">' +
+            '<button type="button" class="bdz-dialog-btn" data-bdz-cancel>Cancel</button>' +
+            '<button type="button" class="bdz-dialog-btn danger" data-bdz-confirm>Log out</button>' +
+          '</div>' +
+        '</section>'
+      : '<section class="bdz-dialog" role="dialog" aria-modal="true" aria-labelledby="bdz-profile-title">' +
+          '<button type="button" class="bdz-dialog-close" data-bdz-close aria-label="Close">×</button>' +
+          '<div class="bdz-dialog-emblem" aria-hidden="true">H</div>' +
+          '<p class="bdz-dialog-eyebrow">Meet your barber</p>' +
+          '<h2 id="bdz-profile-title">Hassan</h2>' +
+          '<p class="bdz-dialog-role">Barber at Lumière</p>' +
+          '<p class="bdz-dialog-copy">A personal, detail-focused approach to men’s grooming. Every appointment is shaped around your preferred style, with care and attention from the first consultation to the final finish.</p>' +
+          '<div class="bdz-dialog-actions">' +
+            '<button type="button" class="bdz-dialog-btn primary" data-bdz-close>Close</button>' +
+          '</div>' +
+        '</section>';
+
+    document.body.appendChild(overlay);
+    const close = () => {
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+    };
+    const onKey = (event) => {
+      if (event.key === 'Escape') close();
+    };
+    overlay.addEventListener('click', (event) => {
+      if (event.target === overlay || event.target.closest('[data-bdz-close], [data-bdz-cancel]')) close();
+    });
+    document.addEventListener('keydown', onKey);
+
+    if (isLogout) {
+      const confirm = overlay.querySelector('[data-bdz-confirm]');
+      confirm.addEventListener('click', () => {
+        close();
+        window.__barberDZConfirmedLogout = trigger;
+        trigger.click();
+        window.setTimeout(() => {
+          if (window.__barberDZConfirmedLogout === trigger) window.__barberDZConfirmedLogout = null;
+        }, 1200);
+      });
+    }
+    const focusTarget = overlay.querySelector('[data-bdz-cancel], [data-bdz-close]');
+    if (focusTarget) focusTarget.focus();
+  }
+
+  function findLogoutButton(target) {
+    const element = target.closest('button, a, [role="button"]');
+    if (!element) return null;
+    const clues = [
+      element.id,
+      element.className,
+      element.getAttribute('aria-label') || '',
+      element.getAttribute('title') || '',
+      element.getAttribute('data-action') || '',
+      element.textContent || ''
+    ].join(' ').toLowerCase();
+    return /(logout|log\\s*out|sign\\s*out|déconnexion|deconnexion|تسجيل\\s*الخروج)/i.test(clues)
+      ? element
+      : null;
+  }
+
+  function findDateButton(target) {
+    const element = target.closest(
+      '[data-date], [data-booking-date], [data-day], .date-cell, [class*="date-cell"], ' +
+      '.calendar-day, .calendar-day-btn, [class*="calendar"] button, [id*="calendar"] button, button[class*="day"]'
+    );
+    if (!element || element.disabled) return null;
+    const clues = [
+      element.id,
+      element.className,
+      element.getAttribute('aria-label') || '',
+      element.getAttribute('title') || '',
+      element.getAttribute('data-action') || ''
+    ].join(' ').toLowerCase();
+    if (/(prev|previous|next|month|year|navigate|arrow)/i.test(clues)) return null;
+
+    const rawDate = element.getAttribute('data-date') ||
+      element.getAttribute('data-booking-date') ||
+      element.getAttribute('data-day') || '';
+    const label = (element.getAttribute('aria-label') || element.textContent || '').trim();
+    return rawDate || /^\\d{1,2}$/.test(label) || /\\b\\d{4}-\\d{2}-\\d{2}\\b/.test(label)
+      ? element
+      : null;
+  }
+
+  function findTimeSection() {
+    const root = document.querySelector(
+      '#booking-modal, #bookingModal, .booking-modal, .booking-sheet, [data-booking-modal], .modal.show, .modal.active'
+    ) || document;
+
+    const preferred = root.querySelector(
+      '[data-time-slots], #time-slots, #booking-time-slots, .time-slots, .time-slot-grid, ' +
+      '.booking-times, .booking-time-grid, .time-grid, .time-picker'
+    );
+    if (visible(preferred)) return preferred;
+
+    const slots = Array.from(root.querySelectorAll('button, [role="button"], [data-time]'))
+      .filter((element) => {
+        if (!visible(element) || element.disabled) return false;
+        const label = (element.getAttribute('data-time') || element.textContent || '').trim();
+        const classes = String(element.className || '').toLowerCase();
+        return /^([01]?\\d|2[0-3]):[0-5]\\d/.test(label) ||
+          Boolean(element.getAttribute('data-time')) ||
+          /time-slot|slot-time/.test(classes);
+      });
+    if (slots.length) {
+      return slots[0].closest(
+        '.time-slots, .booking-times, .time-grid, .time-slot-grid, [class*="time-slot"], [class*="booking-time"]'
+      ) || slots[0].parentElement?.parentElement || slots[0].parentElement;
+    }
+
+    const headings = Array.from(root.querySelectorAll('h2, h3, h4, label, p, div, span'))
+      .filter((element) => visible(element) && element.children.length < 3 &&
+        /select a time|available times|choose a time|اختر الوقت|الأوقات المتاحة/i.test(element.textContent || ''));
+    return headings[0]?.closest('section, .form-group, .booking-section') || headings[0] || null;
+  }
+
+  function scrollToTimeSlots(attempt) {
+    const section = findTimeSection();
+    if (section && visible(section)) {
+      section.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      return;
+    }
+    if (attempt < 7) window.setTimeout(() => scrollToTimeSlots(attempt + 1), 140);
+  }
+
+  document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+
+    const logout = findLogoutButton(target);
+    if (logout) {
+      if (window.__barberDZConfirmedLogout === logout) {
+        window.__barberDZConfirmedLogout = null;
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      showDialog('logout', logout);
+      return;
+    }
+
+    const profileTarget = target.closest(
+      '[data-barber-profile], .brand-mark, .brand-text, .brand-name, .brand-name-ar, a, button, [role="button"]'
+    );
+    const profileLabel = (profileTarget || target).textContent || '';
+    if (/(hassan|hacen|حسان|حسن)/i.test(profileLabel)) {
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      showDialog('profile');
+      return;
+    }
+
+    if (findDateButton(target)) {
+      window.setTimeout(() => scrollToTimeSlots(0), 110);
+    }
+  }, true);
+})();
+</script>"""
+        if "</body>" not in _html:
+            raise RuntimeError("Could not safely attach the booking and profile interaction script.")
+        _html = _html.replace("</body>", _script + "\n</body>", 1)
+        _index_path.write_text(_html, encoding="utf-8")
+
+    _logger.info("Added date-to-time auto-scroll, logout confirmation and Hassan profile dialog.")
+
+
+_patch_client_booking_experience_and_barber_profile()
