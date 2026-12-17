@@ -6977,6 +6977,22 @@ def _patch_logout_confirmation_execution():
         _app_path.write_text(_app, encoding="utf-8")
 
     _html = _index_path.read_text(encoding="utf-8")
+    _capture_old = """    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+
+    const logout = findLogoutButton(target);"""
+    _capture_new = """    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+
+    // Buttons inside this dialog are actions, not new logout requests.
+    if (target.closest('[data-bdz-confirm], [data-bdz-cancel], [data-bdz-close]')) return;
+
+    const logout = findLogoutButton(target);"""
+    if _capture_old in _html:
+        _html = _html.replace(_capture_old, _capture_new, 1)
+    elif _capture_new not in _html:
+        raise RuntimeError("Could not safely exclude the logout dialog controls from the global click interceptor.")
+
     _old_confirm = """      confirm.addEventListener('click', () => {
         close();
         window.__barberDZConfirmedLogout = trigger;
@@ -6988,16 +7004,13 @@ def _patch_logout_confirmation_execution():
     _new_confirm = """      confirm.addEventListener('click', async () => {
         confirm.disabled = true;
         close();
-        if (typeof window.__barberDZPerformLogout === 'function') {
-          await window.__barberDZPerformLogout(trigger);
+        if (typeof window.__barberDZPerformLogout !== 'function') {
+          console.error('BarberDZ logout handler is not available.');
+          window.alert('تسجيل الخروج غير جاهز. يرجى تحديث الصفحة والمحاولة مجدداً.');
+          confirm.disabled = false;
           return;
         }
-        // Safe fallback for a delayed module load; the normal path uses the direct handler above.
-        window.__barberDZConfirmedLogout = trigger;
-        trigger.click();
-        window.setTimeout(() => {
-          if (window.__barberDZConfirmedLogout === trigger) window.__barberDZConfirmedLogout = null;
-        }, 1200);
+        await window.__barberDZPerformLogout(trigger);
       });"""
     if _old_confirm in _html:
         _html = _html.replace(_old_confirm, _new_confirm, 1)
