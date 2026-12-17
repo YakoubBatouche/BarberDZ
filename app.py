@@ -9165,11 +9165,11 @@ async def _barberdz_update_municipality(request: _BarberRequest):
         return _BarberJSONResponse({"ok": False, "error": "A valid availability state is required."}, status_code=400)
     try:
         fee_number = float(data.get("fee", 0))
-        if not fee_number.is_integer() or fee_number < 0 or fee_number > 100000:
+        if not 0 <= fee_number <= 100000:
             raise ValueError
-        fee = int(fee_number)
+        fee = int(round(fee_number))
     except (TypeError, ValueError, OverflowError):
-        return _BarberJSONResponse({"ok": False, "error": "The municipality fee must be between 0 and 100000 DZD."}, status_code=400)
+        return _BarberJSONResponse({"ok": False, "error": "يجب أن يكون السعر بين 0 و100000 دج."}, status_code=400)
     with _barber_push_db.get_connection() as conn:
         _barberdz_write_municipality_setting(conn, key, enabled, fee)
     return _BarberJSONResponse({"ok": True, "municipality": key, "enabled": enabled, "fee": fee})
@@ -9309,7 +9309,7 @@ function buildBarberMunicipalitiesHtml() {
       '<button type="button" class="baladiya-switch ' + (enabled ? 'is-on' : 'is-off') + '" data-baladiya-toggle="' + municipality.value + '" role="switch" aria-checked="' + enabled + '" aria-label="تفعيل أو إيقاف ' + escapeHtml(municipality.ar) + '">' +
         '<span class="baladiya-switch-track"><span class="baladiya-switch-thumb"></span></span></button>' +
       '<div class="baladiya-fee-control"><label for="baladiya-fee-' + municipality.value + '">رسوم الزيارة</label>' +
-        '<div class="baladiya-fee-input"><input id="baladiya-fee-' + municipality.value + '" type="number" min="0" max="100000" step="50" inputmode="numeric" value="' + fee + '" data-baladiya-fee="' + municipality.value + '" aria-label="رسوم الزيارة في ' + escapeHtml(municipality.ar) + '"/><span>دج</span></div>' +
+        '<div class="baladiya-fee-input"><input id="baladiya-fee-' + municipality.value + '" type="number" min="0" max="100000" step="1" inputmode="numeric" value="' + fee + '" data-baladiya-fee="' + municipality.value + '" aria-label="رسوم الزيارة في ' + escapeHtml(municipality.ar) + '"/><span>دج</span></div>' +
         '<button type="button" class="baladiya-save-btn" data-baladiya-save="' + municipality.value + '">حفظ</button></div>' +
     '</article>';
   }).join('');
@@ -9389,11 +9389,12 @@ _BALADIYA_TAB_LISTENERS = r"""  els.barberModalBody.querySelectorAll('[data-bala
       const row = button.closest('[data-baladiya-row]');
       const feeInput = row ? row.querySelector('[data-baladiya-fee]') : null;
       const current = state.municipalitySettings[value] || { enabled: true, fee: 0 };
-      const fee = Number(feeInput ? feeInput.value : 0);
-      if (!Number.isInteger(fee) || fee < 0 || fee > 100000) {
+      const enteredFee = Number(feeInput ? feeInput.value : 0);
+      if (!Number.isFinite(enteredFee) || enteredFee < 0 || enteredFee > 100000) {
         showToast('أدخل سعرًا صحيحًا بين 0 و100000 دج.', true);
         return;
       }
+      const fee = Math.round(enteredFee);
       button.disabled = true;
       try {
         const saved = await api.updateMunicipalitySettings({ municipality: value, enabled: current.enabled !== false, fee });
