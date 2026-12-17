@@ -8114,3 +8114,67 @@ if _client_booking_i18n_path.is_file():
     elif "'Reserve Your Chair':" not in _client_booking_i18n:
         _client_booking_i18n = _client_booking_i18n.replace(_client_booking_i18n_anchor, _client_booking_i18n_entry, 1)
     _client_booking_i18n_path.write_text(_client_booking_i18n, encoding="utf-8")
+
+
+_visit_mode_js_path = Path("/tmp/lumiere-barber-runtime/static/js/app.js")
+_visit_mode_css_path = Path("/tmp/lumiere-barber-runtime/static/css/styles.css")
+if not _visit_mode_js_path.is_file() or not _visit_mode_css_path.is_file():
+    raise RuntimeError("The client booking assets could not be located.")
+
+_visit_mode_js = _visit_mode_js_path.read_text(encoding="utf-8")
+_visit_house_svg = """<span class="visit-mode-icon" aria-hidden="true"><svg class="visit-mode-illustration visit-mode-illustration-home" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="visit-house-roof-front" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f7e4b8"/><stop offset=".52" stop-color="#c9a56c"/><stop offset="1" stop-color="#866044"/></linearGradient><linearGradient id="visit-house-roof-side" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e4c58c"/><stop offset="1" stop-color="#98704b"/></linearGradient><linearGradient id="visit-house-wall-front" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f0f4f7"/><stop offset="1" stop-color="#8da9bd"/></linearGradient><linearGradient id="visit-house-wall-side" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#b8d1e2"/><stop offset="1" stop-color="#52758f"/></linearGradient><linearGradient id="visit-house-door" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#37536b"/><stop offset="1" stop-color="#172c40"/></linearGradient><linearGradient id="visit-house-window" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#e8fbff"/><stop offset="1" stop-color="#77b6d5"/></linearGradient><filter id="visit-house-shadow" x="-30%" y="-30%" width="160%" height="170%"><feGaussianBlur stdDeviation="2.2"/></filter></defs><ellipse cx="32" cy="56.5" rx="22" ry="4.2" fill="#071522" opacity=".28" filter="url(#visit-house-shadow)"/><path d="M7.5 29.5 29 10.5v10L7.5 39.2Z" fill="url(#visit-house-roof-front)" stroke="#fff0cf" stroke-opacity=".58" stroke-width=".8"/><path d="M29 10.5 56.5 29.5v9.8L29 20.5Z" fill="url(#visit-house-roof-side)" stroke="#f5dfb3" stroke-opacity=".45" stroke-width=".8"/><path d="m12.5 33.5 16.5-11.8v31.5l-16.5 3.1Z" fill="url(#visit-house-wall-front)" stroke="#edf8ff" stroke-opacity=".65" stroke-width=".8"/><path d="m29 21.7 22 15.4v18.1l-22-2Z" fill="url(#visit-house-wall-side)" stroke="#e6f6ff" stroke-opacity=".48" stroke-width=".8"/><path d="m18.2 38.7 7.3-5.1v19.1l-7.3 1.3Z" fill="url(#visit-house-door)" stroke="#d5e8f5" stroke-opacity=".65" stroke-width=".7"/><path d="m35.1 33.8 9 6.2v7.2l-9-6Z" fill="url(#visit-house-window)" stroke="#eefaff" stroke-width=".9"/><path d="m39.6 36.8v7.1M35.2 37.4l8.9 6" stroke="#6b9fbd" stroke-width=".8" opacity=".9"/><path d="m10.8 29.3 18.2-15.8 23.1 16" fill="none" stroke="#fff5de" stroke-width="1.15" stroke-linecap="round" opacity=".85"/><path d="m29 23.3 19.6 13.6" stroke="#eaf8ff" stroke-width=".8" opacity=".5"/></svg></span>"""
+_visit_scissors_svg = """<span class="visit-mode-icon" aria-hidden="true"><svg class="visit-mode-illustration visit-mode-illustration-scissors" viewBox="0 0 64 64" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="visit-scissor-steel-top" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffffff"/><stop offset=".28" stop-color="#b9d7e8"/><stop offset=".58" stop-color="#658ca6"/><stop offset="1" stop-color="#e7f4fa"/></linearGradient><linearGradient id="visit-scissor-steel-bottom" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#dff4ff"/><stop offset=".46" stop-color="#6f9ab5"/><stop offset="1" stop-color="#f7fdff"/></linearGradient><linearGradient id="visit-scissor-ring" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff0cf"/><stop offset=".4" stop-color="#c6a16b"/><stop offset="1" stop-color="#79573e"/></linearGradient><linearGradient id="visit-scissor-arm" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f4fbff"/><stop offset=".5" stop-color="#7398b0"/><stop offset="1" stop-color="#d9edf7"/></linearGradient><filter id="visit-scissor-shadow" x="-30%" y="-30%" width="170%" height="170%"><feGaussianBlur stdDeviation="1.5"/></filter></defs><ellipse cx="34" cy="55" rx="23" ry="3.2" fill="#071522" opacity=".25" filter="url(#visit-scissor-shadow)"/><path d="M20.2 21.5 31.3 31.2M20.2 42.5l11.1-9.7" fill="none" stroke="#27445a" stroke-width="8.2" stroke-linecap="round"/><path d="M20.2 21.5 31.3 31.2M20.2 42.5l11.1-9.7" fill="none" stroke="url(#visit-scissor-arm)" stroke-width="5.6" stroke-linecap="round"/><path d="M30.6 30.7 50.6 8.4c2.8-3.1 6.2-3.8 8-1.8 1.8 2.1.7 5.2-2.2 7.8L33.2 35.5Z" fill="url(#visit-scissor-steel-top)" stroke="#eaf8ff" stroke-width=".8"/><path d="M31.2 33.4 51.5 54.8c2.8 2.9 6.1 3.5 7.8 1.3 1.7-2.1.4-5.1-2.6-7.5L33.6 29.1Z" fill="url(#visit-scissor-steel-bottom)" stroke="#f4fbff" stroke-width=".8"/><path d="m34.1 29.7 20.5-19.4M34.2 34.4l20.2 17.8" stroke="#ffffff" stroke-width="1.05" stroke-linecap="round" opacity=".82"/><ellipse cx="14.1" cy="17.7" rx="8.2" ry="10.1" transform="rotate(-17 14.1 17.7)" fill="url(#visit-scissor-ring)" stroke="#f4dfb8" stroke-width=".9"/><ellipse cx="14.1" cy="17.7" rx="4.4" ry="6.1" transform="rotate(-17 14.1 17.7)" fill="#222b35" stroke="#e8f1f5" stroke-opacity=".52" stroke-width=".75"/><ellipse cx="14.1" cy="46.3" rx="8.2" ry="10.1" transform="rotate(17 14.1 46.3)" fill="url(#visit-scissor-ring)" stroke="#f4dfb8" stroke-width=".9"/><ellipse cx="14.1" cy="46.3" rx="4.4" ry="6.1" transform="rotate(17 14.1 46.3)" fill="#222b35" stroke="#e8f1f5" stroke-opacity=".52" stroke-width=".75"/><circle cx="31.4" cy="32" r="4.8" fill="url(#visit-scissor-ring)" stroke="#fff1d4" stroke-width=".9"/><circle cx="31.4" cy="32" r="1.75" fill="#354c5d" stroke="#e7f5fc" stroke-width=".55"/></svg></span>"""
+_visit_old_scissors = '<span class="visit-mode-icon" aria-hidden="true">✂</span>'
+_visit_old_house = '<span class="visit-mode-icon" aria-hidden="true">⌂</span>'
+if _visit_mode_js.count(_visit_old_scissors) != 1 or _visit_mode_js.count(_visit_old_house) != 1:
+    raise RuntimeError("Could not safely locate the two visit-mode symbols.")
+_visit_mode_js = _visit_mode_js.replace(_visit_old_scissors, _visit_scissors_svg, 1)
+_visit_mode_js = _visit_mode_js.replace(_visit_old_house, _visit_house_svg, 1)
+_visit_mode_js_path.write_text(_visit_mode_js, encoding="utf-8")
+
+_visit_css_marker = "/* Visit mode selection finish */"
+_visit_mode_css = _visit_mode_css_path.read_text(encoding="utf-8")
+if _visit_css_marker not in _visit_mode_css:
+    _visit_mode_css += """
+    
+/* Visit mode selection finish */
+.visit-mode-card { position:relative; isolation:isolate; }
+.visit-mode-icon {
+  width:52px; height:52px; border-radius:14px;
+  background:linear-gradient(145deg,rgba(212,175,122,.20),rgba(133,97,58,.13));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 3px 10px rgba(0,0,0,.18);
+}
+.visit-mode-icon .visit-mode-illustration {
+  display:block; width:49px; height:49px; overflow:visible;
+  filter:drop-shadow(0 2px 3px rgba(0,0,0,.28));
+}
+.visit-mode-card[data-visit-type="domicile"].selected {
+  position:relative; isolation:isolate; overflow:hidden;
+  border:1px solid rgba(143,215,255,.72);
+  background:
+    radial-gradient(ellipse at 8% 4%,rgba(142,224,255,.24),transparent 42%),
+    radial-gradient(ellipse at 94% 100%,rgba(91,151,255,.25),transparent 48%),
+    linear-gradient(118deg,#102b50 0%,#164878 48%,#1b639c 100%);
+  color:#f5fbff;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.16),0 0 0 1px rgba(147,221,255,.20),0 9px 24px rgba(5,28,53,.34);
+}
+.visit-mode-card[data-visit-type="domicile"].selected::before {
+  content:""; position:absolute; z-index:0; pointer-events:none;
+  width:116px; height:116px; left:-35px; top:-72px; transform:rotate(45deg);
+  border:1px solid rgba(196,238,255,.22);
+  background:linear-gradient(135deg,rgba(231,249,255,.16),rgba(91,179,255,.025));
+}
+.visit-mode-card[data-visit-type="domicile"].selected::after {
+  content:""; position:absolute; z-index:0; inset:0; pointer-events:none;
+  background:linear-gradient(135deg,transparent 0 44%,rgba(192,235,255,.075) 44.2% 44.8%,transparent 45% 100%);
+}
+.visit-mode-card[data-visit-type="domicile"].selected > * { position:relative; z-index:1; }
+.visit-mode-card[data-visit-type="domicile"].selected strong { color:#f5fbff; }
+.visit-mode-card[data-visit-type="domicile"].selected small { color:#c9e6f7; }
+.visit-mode-card[data-visit-type="domicile"].selected .visit-mode-icon {
+  border:1px solid rgba(190,236,255,.34);
+  background:linear-gradient(145deg,rgba(131,220,255,.30),rgba(65,139,219,.32));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 4px 12px rgba(2,19,36,.25);
+}
+"""
+    _visit_mode_css_path.write_text(_visit_mode_css, encoding="utf-8")
