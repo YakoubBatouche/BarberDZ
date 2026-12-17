@@ -9082,7 +9082,8 @@ _barberdz_visit_modes_initialized = True
 
 
 _BALADIYA_BACKEND_APP_JS = Path("/tmp/lumiere-barber-runtime/static/js/app.js").read_text(encoding="utf-8")
-_BALADIYA_BACKEND_MATCH = re.search(r"const ALGIERS_MUNICIPALITIES\s*=\s*(\[.*?\]);", _BALADIYA_BACKEND_APP_JS, re.S)
+import re as _baladiya_re
+_BALADIYA_BACKEND_MATCH = _baladiya_re.search(r"const ALGIERS_MUNICIPALITIES\s*=\s*(\[.*?\]);", _BALADIYA_BACKEND_APP_JS, _baladiya_re.S)
 if not _BALADIYA_BACKEND_MATCH:
     raise RuntimeError("Existing customer municipality list is missing.")
 _BALADIYA_BACKEND_ITEMS = json.loads(_BALADIYA_BACKEND_MATCH.group(1))
