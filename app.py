@@ -8467,3 +8467,511 @@ if _admin_accounts_css_marker not in _admin_accounts_css:
 }
 """
     _admin_accounts_css_path.write_text(_admin_accounts_css, encoding="utf-8")
+
+
+from datetime import datetime as _visit_modes_datetime
+
+
+def _barberdz_read_visit_modes(conn):
+    _rows = conn.execute(
+        "SELECT setting_key, setting_value FROM studio_settings "
+        "WHERE setting_key IN (?, ?)",
+        ("reservation_salon_enabled", "reservation_home_enabled"),
+    ).fetchall()
+    _values = {str(_row["setting_key"]): str(_row["setting_value"]).strip().lower() for _row in _rows}
+    return {
+        "salon_enabled": _values.get("reservation_salon_enabled", "true") not in {"0", "false", "off", "no"},
+        "home_enabled": _values.get("reservation_home_enabled", "true") not in {"0", "false", "off", "no"},
+    }
+
+
+def _barberdz_store_visit_mode(conn, setting_key, enabled, now_iso):
+    _setting_value = "true" if enabled else "false"
+    if _barber_push_db.is_postgres():
+        conn.execute(
+            "INSERT INTO studio_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (setting_key) DO UPDATE SET setting_value = EXCLUDED.setting_value, updated_at = EXCLUDED.updated_at",
+            (setting_key, _setting_value, now_iso),
+        )
+    else:
+        conn.execute(
+            "INSERT OR REPLACE INTO studio_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)",
+            (setting_key, _setting_value, now_iso),
+        )
+
+
+def _barberdz_require_reservation_manager(request):
+    _authorization = request.headers.get("authorization", "")
+    _token = _authorization[7:].strip() if _authorization.lower().startswith("bearer ") else ""
+    _token = _token or request.cookies.get("lumiere_token", "")
+    _user = _barber_push_db.get_user_by_token(_token)
+    if not _user:
+        raise _BarberHTTPException(status_code=401, detail="Authentication required.")
+    if _user.get("role") not in {"barber", "admin"}:
+        raise _BarberHTTPException(status_code=403, detail="Staff privileges required.")
+    return _user
+
+
+@app.get("/api/reservations/modes")
+async def _barberdz_get_reservation_modes(request: _BarberRequest):
+    with _barber_push_db.get_connection() as _conn:
+        _modes = _barberdz_read_visit_modes(_conn)
+    return _BarberJSONResponse({"ok": True, **_modes})
+
+
+@app.post("/api/barber/reservations/modes")
+async def _barberdz_update_reservation_modes(request: _BarberRequest):
+    _barberdz_require_reservation_manager(request)
+    try:
+        _data = await request.json()
+    except Exception:
+        _data = {}
+    if not isinstance(_data, dict):
+        return _BarberJSONResponse({"ok": False, "error": "Invalid reservation settings."}, status_code=400)
+
+    with _barber_push_db.get_connection() as _conn:
+        _current = _barberdz_read_visit_modes(_conn)
+        _salon_enabled = _current["salon_enabled"]
+        _home_enabled = _current["home_enabled"]
+
+        if "salon_enabled" in _data:
+            if not isinstance(_data["salon_enabled"], bool):
+                return _BarberJSONResponse({"ok": False, "error": "Invalid salon reservation setting."}, status_code=400)
+            _salon_enabled = _data["salon_enabled"]
+        if "home_enabled" in _data:
+            if not isinstance(_data["home_enabled"], bool):
+                return _BarberJSONResponse({"ok": False, "error": "Invalid home reservation setting."}, status_code=400)
+            _home_enabled = _data["home_enabled"]
+        if "salon_enabled" not in _data and "home_enabled" not in _data:
+            return _BarberJSONResponse({"ok": False, "error": "No reservation setting was provided."}, status_code=400)
+
+        _now_iso = _visit_modes_datetime.now().isoformat(timespec="seconds")
+        _barberdz_store_visit_mode(_conn, "reservation_salon_enabled", _salon_enabled, _now_iso)
+        _barberdz_store_visit_mode(_conn, "reservation_home_enabled", _home_enabled, _now_iso)
+
+    return _BarberJSONResponse({
+        "ok": True,
+        "salon_enabled": _salon_enabled,
+        "home_enabled": _home_enabled,
+    })
+
+
+_barberdz_booking_route = next(
+    (
+        _route_item for _route_item in app.routes
+        if getattr(_route_item, "path", None) == "/api/bookings"
+        and "POST" in (getattr(_route_item, "methods", None) or set())
+        and hasattr(_route_item, "dependant")
+    ),
+    None,
+)
+if _barberdz_booking_route is None:
+    raise RuntimeError("Could not locate the customer booking endpoint for visit-mode enforcement.")
+
+if not getattr(_barberdz_booking_route, "_barberdz_visit_modes_guarded", False):
+    _barberdz_original_booking_endpoint = _barberdz_booking_route.dependant.call
+
+    async def _barberdz_guard_booking_visit_mode(request: _BarberRequest):
+        try:
+            _booking_data = await request.json()
+        except Exception:
+            _booking_data = {}
+        _visit_type = str((_booking_data or {}).get("visit_type", "salon")).strip().lower()
+        if _visit_type in {"salon", "domicile"}:
+            with _barber_push_db.get_connection() as _conn:
+                _modes = _barberdz_read_visit_modes(_conn)
+            _enabled = _modes["salon_enabled"] if _visit_type == "salon" else _modes["home_enabled"]
+            if not _enabled:
+                _error = (
+                    "حجوزات الصالون متوقفة حالياً. يرجى اختيار الزيارة المنزلية."
+                    if _visit_type == "salon"
+                    else "حجوزات الزيارات المنزلية متوقفة حالياً. يرجى اختيار الصالون."
+                )
+                return _BarberJSONResponse({"ok": False, "error": _error}, status_code=409)
+        return await _barberdz_original_booking_endpoint(request)
+
+    _barberdz_guard_booking_visit_mode.__name__ = "barberdz_guard_booking_visit_mode"
+    _barberdz_booking_route.endpoint = _barberdz_guard_booking_visit_mode
+    _barberdz_booking_route.dependant.call = _barberdz_guard_booking_visit_mode
+    _barberdz_booking_route._barberdz_visit_modes_guarded = True
+
+
+_visit_modes_app_js_path = Path("/tmp/lumiere-barber-runtime/static/js/app.js")
+_visit_modes_api_js_path = Path("/tmp/lumiere-barber-runtime/static/js/api.js")
+_visit_modes_css_path = Path("/tmp/lumiere-barber-runtime/static/css/styles.css")
+if not all(_path.is_file() for _path in (_visit_modes_app_js_path, _visit_modes_api_js_path, _visit_modes_css_path)):
+    raise RuntimeError("The booking and barber dashboard assets are missing.")
+
+_visit_modes_api_js = _visit_modes_api_js_path.read_text(encoding="utf-8")
+_visit_modes_api_anchor = "  getReservationStatus: () => request('/api/reservations/status'),"
+_visit_modes_api_replacement = (
+    _visit_modes_api_anchor + "\n"
+    + "  getReservationModes: () => request('/api/reservations/modes'),\n"
+    + "  setReservationModes: (payload) => request('/api/barber/reservations/modes', { method: 'POST', body: JSON.stringify(payload) }),"
+)
+if "getReservationModes:" not in _visit_modes_api_js:
+    if _visit_modes_api_js.count(_visit_modes_api_anchor) != 1:
+        raise RuntimeError("Could not safely add reservation mode API methods.")
+    _visit_modes_api_js = _visit_modes_api_js.replace(_visit_modes_api_anchor, _visit_modes_api_replacement, 1)
+_visit_modes_api_js_path.write_text(_visit_modes_api_js, encoding="utf-8")
+
+
+_visit_modes_app_js = _visit_modes_app_js_path.read_text(encoding="utf-8")
+_visit_modes_state_anchor = "  reservationsEnabled: true,\n  visitStepComplete: false,"
+_visit_modes_state_replacement = (
+    "  reservationsEnabled: true,\n"
+    "  reservationModes: { salonEnabled: true, homeEnabled: true },\n"
+    "  visitStepComplete: false,"
+)
+if "reservationModes:" not in _visit_modes_app_js:
+    if _visit_modes_app_js.count(_visit_modes_state_anchor) != 1:
+        raise RuntimeError("Could not safely add visit reservation state.")
+    _visit_modes_app_js = _visit_modes_app_js.replace(_visit_modes_state_anchor, _visit_modes_state_replacement, 1)
+
+
+_visit_modes_refresh_anchor = "function renderBarberModal() {"
+_visit_modes_refresh_wrapper = """const _refreshBarberDataBeforeVisitModes = refreshBarberData;
+refreshBarberData = async function() {
+  const failures = await _refreshBarberDataBeforeVisitModes.apply(this, arguments);
+  try {
+    const modes = await api.getReservationModes();
+    state.reservationModes = {
+      salonEnabled: modes.salon_enabled !== false,
+      homeEnabled: modes.home_enabled !== false,
+    };
+  } catch (error) {
+    return failures + 1;
+  }
+  return failures;
+};
+
+function buildReservationModesControlsHtml() {
+  const salonEnabled = state.reservationModes.salonEnabled !== false;
+  const homeEnabled = state.reservationModes.homeEnabled !== false;
+  const switchHtml = (mode, enabled) =>
+    '<div class="reservation-mode-switch-row">' +
+      '<span class="reservation-mode-state">' + (enabled ? 'متاح للعملاء' : 'متوقف مؤقتًا') + '</span>' +
+      '<button type="button" class="reservation-mode-switch ' + (enabled ? 'is-on' : 'is-off') +
+        '" data-reservation-mode-toggle="' + mode + '" role="switch" aria-checked="' + enabled +
+        '" aria-label="' + (mode === 'salon' ? 'تبديل حجوزات الصالون' : 'تبديل الزيارات المنزلية') + '">' +
+        '<span class="reservation-mode-switch-track"><span class="reservation-mode-switch-thumb"></span></span>' +
+      '</button>' +
+    '</div>';
+  return '<section class="reservation-modes-panel">' +
+    '<header class="reservation-modes-heading">' +
+      '<div><span>التحكم في نوع الموعد</span><h3>إتاحة الحجوزات</h3>' +
+      '<p>تحكم بشكل مستقل في استقبال حجوزات الصالون والزيارات المنزلية.</p></div>' +
+    '</header>' +
+    '<div class="reservation-modes-grid">' +
+      '<article class="reservation-mode-card salon-mode ' + (salonEnabled ? 'is-on' : 'is-off') + '">' +
+        '<div class="reservation-mode-main"><span class="reservation-mode-icon">✂</span>' +
+          '<div><strong>حجوزات الصالون</strong><p>السماح للعملاء بالحجز داخل الصالون.</p></div></div>' +
+        switchHtml('salon', salonEnabled) +
+      '</article>' +
+      '<article class="reservation-mode-card home-mode ' + (homeEnabled ? 'is-on' : 'is-off') + '">' +
+        '<div class="reservation-mode-main"><span class="reservation-mode-icon">⌂</span>' +
+          '<div><strong>الزيارات المنزلية</strong><p>السماح للعملاء بحجز زيارة منزلية.</p></div></div>' +
+        switchHtml('home', homeEnabled) +
+      '</article>' +
+    '</div>' +
+  '</section>';
+}
+
+""" + _visit_modes_refresh_anchor
+if "function buildReservationModesControlsHtml()" not in _visit_modes_app_js:
+    if _visit_modes_app_js.count(_visit_modes_refresh_anchor) != 1:
+        raise RuntimeError("Could not safely add the dashboard reservation controls.")
+    _visit_modes_app_js = _visit_modes_app_js.replace(_visit_modes_refresh_anchor, _visit_modes_refresh_wrapper, 1)
+
+
+_visit_modes_render_anchor = "els.barberModalBody.innerHTML = reservationToggleHtml + statsHtml + tabsHtml + bodyContent;"
+_visit_modes_render_replacement = "els.barberModalBody.innerHTML = reservationToggleHtml + buildReservationModesControlsHtml() + statsHtml + tabsHtml + bodyContent;"
+if _visit_modes_render_anchor in _visit_modes_app_js:
+    _visit_modes_app_js = _visit_modes_app_js.replace(_visit_modes_render_anchor, _visit_modes_render_replacement, 1)
+elif _visit_modes_render_replacement not in _visit_modes_app_js:
+    raise RuntimeError("Could not safely insert the independent reservation controls.")
+
+_visit_modes_listener_anchor = "  els.barberModalBody.querySelectorAll('[data-btab]').forEach((btn) => {"
+_visit_modes_listener_code = """  els.barberModalBody.querySelectorAll('[data-reservation-mode-toggle]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const mode = button.dataset.reservationModeToggle;
+      if (!['salon', 'home'].includes(mode)) return;
+      const salonEnabled = mode === 'salon' ? !state.reservationModes.salonEnabled : state.reservationModes.salonEnabled;
+      const homeEnabled = mode === 'home' ? !state.reservationModes.homeEnabled : state.reservationModes.homeEnabled;
+      button.disabled = true;
+      try {
+        const result = await api.setReservationModes({
+          salon_enabled: salonEnabled,
+          home_enabled: homeEnabled,
+        });
+        state.reservationModes = {
+          salonEnabled: result.salon_enabled !== false,
+          homeEnabled: result.home_enabled !== false,
+        };
+        renderBarberModal();
+        const label = mode === 'salon' ? 'حجوزات الصالون' : 'الزيارات المنزلية';
+        showToast((mode === 'salon' ? state.reservationModes.salonEnabled : state.reservationModes.homeEnabled)
+          ? 'تم تفعيل ' + label + '.'
+          : 'تم إيقاف ' + label + ' مؤقتًا.');
+      } catch (error) {
+        button.disabled = false;
+        showToast(error.message || 'تعذر تحديث إعدادات الحجوزات.', true);
+      }
+    });
+  });
+
+""" + _visit_modes_listener_anchor
+if _visit_modes_app_js.count(_visit_modes_listener_anchor) != 1:
+    raise RuntimeError("Could not safely attach reservation mode switches.")
+if "data-reservation-mode-toggle" not in _visit_modes_app_js:
+    _visit_modes_app_js = _visit_modes_app_js.replace(_visit_modes_listener_anchor, _visit_modes_listener_code, 1)
+_visit_modes_app_js_path.write_text(_visit_modes_app_js, encoding="utf-8")
+
+
+_visit_open_booking_anchor = """    if (reservationStatus.enabled === false) {
+      showReservationsPausedNotice();
+      return;
+    }"""
+_visit_open_booking_replacement = _visit_open_booking_anchor + """
+    const visitModes = await api.getReservationModes();
+    state.reservationModes = {
+      salonEnabled: visitModes.salon_enabled !== false,
+      homeEnabled: visitModes.home_enabled !== false,
+    };"""
+if _visit_modes_app_js.count(_visit_open_booking_anchor) != 1:
+    raise RuntimeError("Could not safely load visit-mode availability before opening booking.")
+_visit_modes_app_js = _visit_modes_app_js.replace(_visit_open_booking_anchor, _visit_open_booking_replacement, 1)
+
+
+_visit_render_type_anchor = """  const isSalon = state.visitType === 'salon';
+  const isHome = state.visitType === 'domicile';"""
+_visit_render_type_replacement = """  const salonEnabled = state.reservationModes.salonEnabled !== false;
+  const homeEnabled = state.reservationModes.homeEnabled !== false;
+  if (!salonEnabled && state.visitType === 'salon') state.visitType = '';
+  if (!homeEnabled && state.visitType === 'domicile') state.visitType = '';
+  const isSalon = state.visitType === 'salon';
+  const isHome = state.visitType === 'domicile';"""
+if _visit_modes_app_js.count(_visit_render_type_anchor) != 1:
+    raise RuntimeError("Could not safely read visit-mode status in the booking selector.")
+_visit_modes_app_js = _visit_modes_app_js.replace(_visit_render_type_anchor, _visit_render_type_replacement, 1)
+
+
+_visit_salon_button_anchor = '<button type="button" class="visit-mode-card ${isSalon ? \\'selected\\' : \\'\\'}" data-visit-type="salon" aria-pressed="${isSalon}">'
+_visit_salon_button_replacement = '<button type="button" class="visit-mode-card ${isSalon ? \\'selected\\' : \\'\\'} ${salonEnabled ? \\'\\' : \\'is-locked\\'}" data-visit-type="salon" aria-pressed="${isSalon}" ${salonEnabled ? \\'\\' : \\'disabled aria-disabled="true"\\'}>'
+if _visit_modes_app_js.count(_visit_salon_button_anchor) != 1:
+    raise RuntimeError("Could not safely lock the salon booking option.")
+_visit_modes_app_js = _visit_modes_app_js.replace(_visit_salon_button_anchor, _visit_salon_button_replacement, 1)
+
+_visit_home_button_anchor = '<button type="button" class="visit-mode-card ${isHome ? \\'selected\\' : \\'\\'}" data-visit-type="domicile" aria-pressed="${isHome}">'
+_visit_home_button_replacement = '<button type="button" class="visit-mode-card ${isHome ? \\'selected\\' : \\'\\'} ${homeEnabled ? \\'\\' : \\'is-locked\\'}" data-visit-type="domicile" aria-pressed="${isHome}" ${homeEnabled ? \\'\\' : \\'disabled aria-disabled="true"\\'}>'
+if _visit_modes_app_js.count(_visit_home_button_anchor) != 1:
+    raise RuntimeError("Could not safely lock the home booking option.")
+_visit_modes_app_js = _visit_modes_app_js.replace(_visit_home_button_anchor, _visit_home_button_replacement, 1)
+
+
+def _visit_modes_add_locked_badge(source, marker, badge):
+    _start = source.find(marker)
+    if _start < 0:
+        raise RuntimeError("A visit-mode button was missing while adding its lock indicator.")
+    _close = source.find("</button>", _start)
+    if _close < 0:
+        raise RuntimeError("A visit-mode button was not closed correctly.")
+    if "visit-mode-lock-badge" in source[_start:_close]:
+        return source
+    return source[:_close] + badge + source[_close:]
+
+
+_visit_lock_badge = '<span class="visit-mode-lock-badge"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="7" width="10" height="8" rx="2"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg><span>مغلق مؤقتًا</span></span>'
+_visit_modes_app_js = _visit_modes_add_locked_badge(_visit_modes_app_js, 'data-visit-type="salon"', _visit_lock_badge)
+_visit_modes_app_js = _visit_modes_add_locked_badge(_visit_modes_app_js, 'data-visit-type="domicile"', _visit_lock_badge)
+_visit_modes_app_js_path.write_text(_visit_modes_app_js, encoding="utf-8")
+
+
+_visit_modes_css = _visit_modes_css_path.read_text(encoding="utf-8")
+_visit_modes_css_marker = "/* Independent reservation availability controls */"
+if _visit_modes_css_marker not in _visit_modes_css:
+    _visit_modes_css += r"""
+
+/* Independent reservation availability controls */
+.reservation-modes-panel {
+  display:flex;
+  width:100%;
+  min-width:0;
+  flex-direction:column;
+  gap:13px;
+  margin:0 0 18px;
+  padding:16px;
+  direction:rtl;
+  text-align:right;
+  border:1px solid rgba(148,170,196,.16);
+  border-radius:18px;
+  background:linear-gradient(145deg,rgba(31,39,54,.76),rgba(13,17,26,.82));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 12px 32px rgba(0,0,0,.14);
+}
+.reservation-modes-heading span {
+  display:block;
+  margin-bottom:4px;
+  color:var(--gold);
+  font-size:.68rem;
+  font-weight:800;
+}
+.reservation-modes-heading h3 {
+  margin:0 0 5px;
+  color:var(--text-primary);
+  font-size:1rem;
+  line-height:1.5;
+}
+.reservation-modes-heading p {
+  margin:0;
+  color:var(--text-secondary);
+  font-size:.77rem;
+  line-height:1.75;
+}
+.reservation-modes-grid {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:11px;
+}
+.reservation-mode-card {
+  display:flex;
+  min-width:0;
+  min-height:116px;
+  flex-direction:column;
+  justify-content:space-between;
+  gap:16px;
+  padding:14px;
+  border:1px solid rgba(255,255,255,.09);
+  border-radius:15px;
+  background:rgba(7,11,18,.36);
+  transition:border-color .2s,background .2s,box-shadow .2s;
+}
+.reservation-mode-card.salon-mode.is-on {
+  border-color:rgba(230,187,115,.42);
+  background:linear-gradient(135deg,rgba(129,88,39,.17),rgba(28,25,23,.24));
+  box-shadow:inset 0 1px 0 rgba(255,236,202,.07),0 5px 18px rgba(110,72,27,.09);
+}
+.reservation-mode-card.home-mode.is-on {
+  border-color:rgba(103,183,239,.42);
+  background:linear-gradient(135deg,rgba(37,103,153,.19),rgba(15,26,40,.25));
+  box-shadow:inset 0 1px 0 rgba(207,239,255,.07),0 5px 18px rgba(27,92,143,.1);
+}
+.reservation-mode-main {
+  display:flex;
+  min-width:0;
+  align-items:center;
+  gap:11px;
+}
+.reservation-mode-icon {
+  display:grid;
+  flex:0 0 42px;
+  width:42px;
+  height:42px;
+  place-items:center;
+  border:1px solid rgba(255,255,255,.10);
+  border-radius:12px;
+  color:#e9d4b1;
+  background:linear-gradient(145deg,rgba(214,184,137,.15),rgba(255,255,255,.035));
+  font-size:1.2rem;
+}
+.reservation-mode-card.home-mode .reservation-mode-icon {
+  color:#b7e3ff;
+  border-color:rgba(119,191,242,.22);
+  background:linear-gradient(145deg,rgba(84,161,214,.2),rgba(255,255,255,.035));
+}
+.reservation-mode-main > div { min-width:0; }
+.reservation-mode-main strong {
+  display:block;
+  margin-bottom:4px;
+  color:var(--text-primary);
+  font-size:.88rem;
+  line-height:1.5;
+}
+.reservation-mode-main p {
+  margin:0;
+  color:var(--text-secondary);
+  font-size:.72rem;
+  line-height:1.65;
+}
+.reservation-mode-switch-row {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+}
+.reservation-mode-state {
+  color:var(--text-secondary);
+  font-size:.72rem;
+  font-weight:700;
+}
+.reservation-mode-card.is-on .reservation-mode-state { color:#86d6ae; }
+.reservation-mode-switch {
+  position:relative;
+  display:inline-flex;
+  flex:0 0 auto;
+  align-items:center;
+  justify-content:center;
+  width:56px;
+  height:31px;
+  padding:3px;
+  border:1px solid rgba(255,255,255,.13);
+  border-radius:999px;
+  background:#343b48;
+  cursor:pointer;
+  transition:background .2s,border-color .2s,box-shadow .2s;
+}
+.reservation-mode-switch.is-on { background:linear-gradient(110deg,#267eaa,#36a8c3); border-color:rgba(131,221,255,.5); box-shadow:0 0 14px rgba(64,167,212,.19); }
+.reservation-mode-card.salon-mode .reservation-mode-switch.is-on { background:linear-gradient(110deg,#956027,#d1a45c); border-color:rgba(255,224,168,.48); box-shadow:0 0 14px rgba(192,139,65,.18); }
+.reservation-mode-switch-track { display:flex; width:100%; height:100%; align-items:center; justify-content:flex-start; }
+.reservation-mode-switch-thumb {
+  display:block;
+  width:23px;
+  height:23px;
+  border-radius:50%;
+  background:linear-gradient(145deg,#fff,#d6e0ea);
+  box-shadow:0 2px 5px rgba(0,0,0,.3);
+  transition:transform .22s cubic-bezier(.2,.75,.25,1);
+}
+.reservation-mode-switch.is-on .reservation-mode-switch-track { justify-content:flex-end; }
+.reservation-mode-switch:disabled { opacity:.58; cursor:wait; }
+.visit-mode-card.is-locked,
+.visit-mode-card:disabled {
+  cursor:not-allowed !important;
+  opacity:.57;
+  filter:saturate(.52);
+  box-shadow:none !important;
+}
+.visit-mode-card.is-locked::before,
+.visit-mode-card.is-locked::after { opacity:.35; }
+.visit-mode-lock-badge {
+  display:inline-flex;
+  align-items:center;
+  align-self:flex-start;
+  gap:6px;
+  margin-top:9px;
+  padding:5px 9px;
+  border:1px solid rgba(255,255,255,.12);
+  border-radius:999px;
+  color:#c4cbd5;
+  background:rgba(8,12,19,.48);
+  font-size:.67rem;
+  font-weight:750;
+  line-height:1.3;
+}
+.visit-mode-lock-badge svg {
+  width:13px;
+  height:13px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.5;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+@media (max-width:680px) {
+  .reservation-modes-grid { grid-template-columns:minmax(0,1fr); }
+  .reservation-modes-panel { padding:13px; }
+  .reservation-mode-card { min-height:0; }
+}
+"""
+    _visit_modes_css_path.write_text(_visit_modes_css, encoding="utf-8")
+
+_barberdz_visit_modes_initialized = True
