@@ -9247,3 +9247,347 @@ if not getattr(_BALADIYA_BOOKING_ROUTE, "_barberdz_baladiyat_priced", False):
     _BALADIYA_BOOKING_ROUTE._barberdz_baladiyat_priced = True
 
 _barberdz_baladiyat_initialized = True
+
+
+_BALADIYA_FRONTEND_APP_JS_PATH = Path("/tmp/lumiere-barber-runtime/static/js/app.js")
+_BALADIYA_FRONTEND_API_JS_PATH = Path("/tmp/lumiere-barber-runtime/static/js/api.js")
+_BALADIYA_FRONTEND_CSS_PATH = Path("/tmp/lumiere-barber-runtime/static/css/styles.css")
+if not all(p.is_file() for p in (_BALADIYA_FRONTEND_APP_JS_PATH, _BALADIYA_FRONTEND_API_JS_PATH, _BALADIYA_FRONTEND_CSS_PATH)):
+    raise RuntimeError("Baladiyat frontend assets are missing.")
+
+_BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS_PATH.read_text(encoding="utf-8")
+_BALADIYA_FRONTEND_STATE_ANCHOR = "  reservationModes: { salonEnabled: true, homeEnabled: true },\n  visitStepComplete: false,"
+if "municipalitySettings:" not in _BALADIYA_FRONTEND_APP_JS:
+    if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_FRONTEND_STATE_ANCHOR) != 1:
+        raise RuntimeError("Could not safely add municipality settings to client state.")
+    _BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(
+        _BALADIYA_FRONTEND_STATE_ANCHOR,
+        "  reservationModes: { salonEnabled: true, homeEnabled: true },\n  municipalitySettings: {},\n  visitStepComplete: false,",
+        1,
+    )
+
+_BALADIYA_API_JS = _BALADIYA_FRONTEND_API_JS_PATH.read_text(encoding="utf-8")
+_BALADIYA_API_ANCHOR = "  getReservationModes: () => request('/api/reservations/modes'),"
+if "getMunicipalitySettings:" not in _BALADIYA_API_JS:
+    if _BALADIYA_API_JS.count(_BALADIYA_API_ANCHOR) != 1:
+        raise RuntimeError("Could not safely add municipality API methods.")
+    _BALADIYA_API_JS = _BALADIYA_API_JS.replace(
+        _BALADIYA_API_ANCHOR,
+        _BALADIYA_API_ANCHOR + "\n"
+        + "  getMunicipalitySettings: () => request('/api/reservations/municipalities'),\n"
+        + "  updateMunicipalitySettings: (payload) => request('/api/barber/municipalities', { method: 'POST', body: JSON.stringify(payload) }),",
+        1,
+    )
+_BALADIYA_FRONTEND_API_JS_PATH.write_text(_BALADIYA_API_JS, encoding="utf-8")
+
+
+_BALADIYA_REFRESH_ANCHOR = "function buildReservationModesControlsHtml() {"
+_BALADIYA_REFRESH_SNIPPET = r"""const _refreshBarberDataBeforeBaladiyat = refreshBarberData;
+refreshBarberData = async function() {
+  const failures = await _refreshBarberDataBeforeBaladiyat.apply(this, arguments);
+  try {
+    const result = await api.getMunicipalitySettings();
+    state.municipalitySettings = Object.fromEntries(
+      (result.municipalities || []).map((item) => [item.value, {
+        enabled: item.enabled !== false,
+        fee: Number(item.fee || 0),
+      }])
+    );
+  } catch (error) {
+    return failures + 1;
+  }
+  return failures;
+};
+
+function buildBarberMunicipalitiesHtml() {
+  const rows = ALGIERS_MUNICIPALITIES.map((municipality) => {
+    const config = state.municipalitySettings[municipality.value] || { enabled: true, fee: 0 };
+    const enabled = config.enabled !== false;
+    const fee = Math.max(0, Number(config.fee || 0));
+    return '<article class="baladiya-row ' + (enabled ? 'is-on' : 'is-off') + '" data-baladiya-row="' + municipality.value + '">' +
+      '<div class="baladiya-name"><strong>' + escapeHtml(municipality.ar) + '</strong><small>' + (enabled ? 'متاحة للزيارات المنزلية' : 'غير متاحة حاليًا') + '</small></div>' +
+      '<button type="button" class="baladiya-switch ' + (enabled ? 'is-on' : 'is-off') + '" data-baladiya-toggle="' + municipality.value + '" role="switch" aria-checked="' + enabled + '" aria-label="تفعيل أو إيقاف ' + escapeHtml(municipality.ar) + '">' +
+        '<span class="baladiya-switch-track"><span class="baladiya-switch-thumb"></span></span></button>' +
+      '<div class="baladiya-fee-control"><label for="baladiya-fee-' + municipality.value + '">رسوم الزيارة</label>' +
+        '<div class="baladiya-fee-input"><input id="baladiya-fee-' + municipality.value + '" type="number" min="0" max="100000" step="50" inputmode="numeric" value="' + fee + '" data-baladiya-fee="' + municipality.value + '" aria-label="رسوم الزيارة في ' + escapeHtml(municipality.ar) + '"/><span>دج</span></div>' +
+        '<button type="button" class="baladiya-save-btn" data-baladiya-save="' + municipality.value + '">حفظ</button></div>' +
+    '</article>';
+  }).join('');
+  return '<section class="baladiyat-manager" dir="rtl">' +
+    '<header class="baladiyat-manager-header"><div><span>إدارة الزيارات المنزلية</span><h3>البلديات ورسوم الزيارة</h3><p>حدد رسومًا إضافية لكل بلدية، أو أوقف استقبال الزيارات المنزلية منها بشكل مستقل.</p></div>' +
+    '<strong class="baladiyat-count">' + ALGIERS_MUNICIPALITIES.length + ' بلدية</strong></header>' +
+    '<div class="baladiyat-columns"><span>البلدية</span><span>الإتاحة</span><span>السعر الإضافي</span></div>' +
+    '<div class="baladiyat-list">' + rows + '</div></section>';
+}
+
+""" + _BALADIYA_REFRESH_ANCHOR
+if "function buildBarberMunicipalitiesHtml()" not in _BALADIYA_FRONTEND_APP_JS:
+    if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_REFRESH_ANCHOR) != 1:
+        raise RuntimeError("Could not safely add the municipalities dashboard view.")
+    _BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_REFRESH_ANCHOR, _BALADIYA_REFRESH_SNIPPET, 1)
+
+
+_DOLLAR = chr(36)
+_BALADIYA_TAB_ANCHOR = (
+    '      <button type="button" class="barber-tab-btn ' + _DOLLAR + "{state.barberTab === 'schedule' ? 'active' : ''}"
+    + '" data-btab="schedule">Closed Days</button>'
+)
+_BALADIYA_TAB_BUTTON = _BALADIYA_TAB_ANCHOR + "\n      " + (
+    '<button type="button" class="barber-tab-btn ' + _DOLLAR + "{state.barberTab === 'municipalities' ? 'active' : ''}"
+    + '" data-btab="municipalities">البلديات</button>'
+)
+if 'data-btab="municipalities"' not in _BALADIYA_FRONTEND_APP_JS:
+    if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_TAB_ANCHOR) != 1:
+        raise RuntimeError("Could not safely add the municipalities dashboard tab.")
+    _BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_TAB_ANCHOR, _BALADIYA_TAB_BUTTON, 1)
+
+_BALADIYA_BODY_ANCHOR = """  if (state.barberTab === 'bookings') {
+    bodyContent = buildBarberBookingsHtml();
+  } else if (state.barberTab === 'services') {
+    bodyContent = buildBarberServicesHtml();
+  } else if (state.barberTab === 'accounts' && state.user.role === 'admin') {"""
+_BALADIYA_BODY_REPLACEMENT = """  if (state.barberTab === 'bookings') {
+    bodyContent = buildBarberBookingsHtml();
+  } else if (state.barberTab === 'services') {
+    bodyContent = buildBarberServicesHtml();
+  } else if (state.barberTab === 'municipalities') {
+    bodyContent = buildBarberMunicipalitiesHtml();
+  } else if (state.barberTab === 'accounts' && state.user.role === 'admin') {"""
+if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_BODY_ANCHOR) != 1:
+    raise RuntimeError("Could not safely register the municipalities tab body.")
+_BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_BODY_ANCHOR, _BALADIYA_BODY_REPLACEMENT, 1)
+
+
+_BALADIYA_TAB_LISTENER_ANCHOR = "  els.barberModalBody.querySelectorAll('[data-btab]').forEach((btn) => {"
+_BALADIYA_TAB_LISTENERS = r"""  els.barberModalBody.querySelectorAll('[data-baladiya-toggle]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const value = button.dataset.baladiyaToggle;
+      const row = button.closest('[data-baladiya-row]');
+      const feeInput = row ? row.querySelector('[data-baladiya-fee]') : null;
+      const current = state.municipalitySettings[value] || { enabled: true, fee: 0 };
+      const fee = Math.max(0, Math.min(100000, Math.round(Number(feeInput ? feeInput.value : current.fee) || 0)));
+      button.disabled = true;
+      try {
+        const saved = await api.updateMunicipalitySettings({
+          municipality: value,
+          enabled: current.enabled === false,
+          fee,
+        });
+        state.municipalitySettings[value] = { enabled: saved.enabled !== false, fee: Number(saved.fee || 0) };
+        renderBarberModal();
+        showToast(state.municipalitySettings[value].enabled ? 'تم تفعيل الزيارات المنزلية لهذه البلدية.' : 'تم إيقاف الزيارات المنزلية لهذه البلدية.');
+      } catch (error) {
+        button.disabled = false;
+        showToast(error.message || 'تعذر تحديث إعدادات البلدية.', true);
+      }
+    });
+  });
+
+  els.barberModalBody.querySelectorAll('[data-baladiya-save]').forEach((button) => {
+    button.addEventListener('click', async () => {
+      const value = button.dataset.baladiyaSave;
+      const row = button.closest('[data-baladiya-row]');
+      const feeInput = row ? row.querySelector('[data-baladiya-fee]') : null;
+      const current = state.municipalitySettings[value] || { enabled: true, fee: 0 };
+      const fee = Number(feeInput ? feeInput.value : 0);
+      if (!Number.isInteger(fee) || fee < 0 || fee > 100000) {
+        showToast('أدخل سعرًا صحيحًا بين 0 و100000 دج.', true);
+        return;
+      }
+      button.disabled = true;
+      try {
+        const saved = await api.updateMunicipalitySettings({ municipality: value, enabled: current.enabled !== false, fee });
+        state.municipalitySettings[value] = { enabled: saved.enabled !== false, fee: Number(saved.fee || 0) };
+        renderBarberModal();
+        const label = (ALGIERS_MUNICIPALITIES.find((item) => item.value === value) || {}).ar || '';
+        showToast('تم حفظ رسوم ' + label + '.');
+      } catch (error) {
+        button.disabled = false;
+        showToast(error.message || 'تعذر حفظ سعر البلدية.', true);
+      }
+    });
+  });
+
+""" + _BALADIYA_TAB_LISTENER_ANCHOR
+if "querySelectorAll('[data-baladiya-toggle]')" not in _BALADIYA_FRONTEND_APP_JS:
+    if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_TAB_LISTENER_ANCHOR) != 1:
+        raise RuntimeError("Could not safely attach municipality controls.")
+    _BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_TAB_LISTENER_ANCHOR, _BALADIYA_TAB_LISTENERS, 1)
+
+
+_BALADIYA_OPEN_ANCHOR = """    state.reservationModes = {
+      salonEnabled: visitModes.salon_enabled !== false,
+      homeEnabled: visitModes.home_enabled !== false,
+    };"""
+_BALADIYA_OPEN_REPLACEMENT = _BALADIYA_OPEN_ANCHOR + """
+    const municipalityResponse = await api.getMunicipalitySettings();
+    state.municipalitySettings = Object.fromEntries(
+      (municipalityResponse.municipalities || []).map((item) => [item.value, {
+        enabled: item.enabled !== false,
+        fee: Number(item.fee || 0),
+      }])
+    );
+    const currentMunicipality = state.municipalitySettings[state.visitMunicipality];
+    if (currentMunicipality && currentMunicipality.enabled === false) {
+      state.visitMunicipality = '';
+      state.visitMunicipalityLabel = '';
+    }"""
+if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_OPEN_ANCHOR) != 1:
+    raise RuntimeError("Could not safely load municipality settings for customer booking.")
+_BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_OPEN_ANCHOR, _BALADIYA_OPEN_REPLACEMENT, 1)
+
+
+_BALADIYA_OPTION_ANCHOR = (
+    "  const options = ALGIERS_MUNICIPALITIES.map((m) => {\n"
+    "    const label = isAr ? m.ar : (isFr ? m.fr : m.en);\n"
+    "    return " + chr(96) + "<option value=\"" + _DOLLAR + "{m.value}\" data-label=\"" + _DOLLAR + "{escapeHtml(label)}\" "
+    + _DOLLAR + "{state.visitMunicipality === m.value ? 'selected' : ''}>" + _DOLLAR + "{escapeHtml(label)}</option>" + chr(96) + ";\n"
+    "  }).join('');"
+)
+_BALADIYA_OPTION_REPLACEMENT = """  if (state.visitMunicipality && state.municipalitySettings[state.visitMunicipality] && state.municipalitySettings[state.visitMunicipality].enabled === false) {
+    state.visitMunicipality = '';
+    state.visitMunicipalityLabel = '';
+  }
+  const options = ALGIERS_MUNICIPALITIES.map((m) => {
+    const label = isAr ? m.ar : (isFr ? m.fr : m.en);
+    const config = state.municipalitySettings[m.value] || { enabled: true, fee: 0 };
+    const unavailable = config.enabled === false;
+    const suffix = unavailable ? text(' — غير متاحة', ' — Indisponible', ' — Unavailable') : '';
+    return '<option value="' + m.value + '" data-label="' + escapeHtml(label) + '" ' +
+      (state.visitMunicipality === m.value ? 'selected ' : '') +
+      (unavailable ? 'disabled' : '') + '>' + escapeHtml(label + suffix) + '</option>';
+  }).join('');"""
+if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_OPTION_ANCHOR) != 1:
+    raise RuntimeError("Could not safely update the customer municipality selector.")
+_BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_OPTION_ANCHOR, _BALADIYA_OPTION_REPLACEMENT, 1)
+
+
+_BALADIYA_HINT_ANCHOR = """        <small class="field-hint">undefined</small>"""
+_BALADIYA_HINT_REPLACEMENT = _BALADIYA_HINT_ANCHOR + """
+        <small class="municipality-fee-hint" id="visit-municipality-fee-hint">يتم تحديد رسوم الزيارة المنزلية حسب البلدية المختارة.</small>"""
+if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_HINT_ANCHOR) != 1:
+    raise RuntimeError("Could not safely add the municipality fee hint.")
+_BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_HINT_ANCHOR, _BALADIYA_HINT_REPLACEMENT, 1)
+
+_BALADIYA_CHANGE_ANCHOR = """    state.visitMunicipalityLabel = municipality.selectedOptions[0]?.dataset.label || '';
+    const next = document.getElementById('visit-type-next');"""
+_BALADIYA_CHANGE_REPLACEMENT = """    state.visitMunicipalityLabel = municipality.selectedOptions[0]?.dataset.label || '';
+    const selectedConfig = state.municipalitySettings[state.visitMunicipality] || { enabled: true, fee: 0 };
+    const feeHint = document.getElementById('visit-municipality-fee-hint');
+    if (feeHint) {
+      const currentLocale = document.documentElement.lang || 'ar';
+      const feeLabel = currentLocale === 'ar' ? 'رسوم الزيارة المنزلية لهذه البلدية: ' : (currentLocale === 'fr' ? 'Frais de visite à domicile pour cette commune : ' : 'Home-visit fee for this municipality: ');
+      feeHint.textContent = feeLabel + formatPrice(Number(selectedConfig.fee || 0));
+    }
+    const next = document.getElementById('visit-type-next');"""
+if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_CHANGE_ANCHOR) != 1:
+    raise RuntimeError("Could not safely update municipality selection handling.")
+_BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_CHANGE_ANCHOR, _BALADIYA_CHANGE_REPLACEMENT, 1)
+
+
+_BALADIYA_SUMMARY_ANCHOR = """function getSelectedServicesSummary() {
+  const chosen = state.services.filter((s) => state.selectedServiceIds.includes(s.id));
+  const totalPrice = chosen.reduce((acc, s) => acc + getServicePrice(s), 0);
+  const totalDuration = chosen.reduce((acc, s) => acc + Number(s.duration_min), 0);
+  return { chosen, totalPrice, totalDuration };
+}"""
+_BALADIYA_SUMMARY_REPLACEMENT = """function getSelectedServicesSummary() {
+  const chosen = state.services.filter((s) => state.selectedServiceIds.includes(s.id));
+  const serviceSubtotal = chosen.reduce((acc, s) => acc + getServicePrice(s), 0);
+  const municipalityFee = state.visitType === 'domicile'
+    ? Number(state.municipalitySettings[state.visitMunicipality]?.fee || 0)
+    : 0;
+  const totalPrice = serviceSubtotal + municipalityFee;
+  const totalDuration = chosen.reduce((acc, s) => acc + Number(s.duration_min), 0);
+  return { chosen, totalPrice, serviceSubtotal, municipalityFee, totalDuration };
+}"""
+if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_SUMMARY_ANCHOR) != 1:
+    raise RuntimeError("Could not safely include the municipality fee in the service total.")
+_BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_SUMMARY_ANCHOR, _BALADIYA_SUMMARY_REPLACEMENT, 1)
+_BALADIYA_SERVICES_ANCHOR = "  const { chosen, totalPrice, totalDuration } = getSelectedServicesSummary();"
+if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_SERVICES_ANCHOR) != 1:
+    raise RuntimeError("Could not safely update the customer service summary.")
+_BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(
+    _BALADIYA_SERVICES_ANCHOR,
+    "  const { chosen, totalPrice, totalDuration, municipalityFee } = getSelectedServicesSummary();",
+    1,
+)
+
+_BALADIYA_FOOTER_SCRIPT_ANCHOR = "  document.getElementById('change-datetime-btn').addEventListener('click', () => {"
+_BALADIYA_FOOTER_SCRIPT = """  if (municipalityFee > 0) {
+    const footerTotal = els.sheetFooter.querySelector('.footer-total');
+    const footerLabel = footerTotal ? footerTotal.querySelector('.footer-total-label') : null;
+    if (footerTotal && footerLabel) {
+      const details = document.createElement('div');
+      details.className = 'footer-total-detail';
+      const feeLine = document.createElement('span');
+      feeLine.className = 'footer-municipality-fee';
+      feeLine.textContent = 'رسوم الزيارة المنزلية: ' + formatPrice(municipalityFee);
+      footerLabel.parentNode.replaceChild(details, footerLabel);
+      details.appendChild(footerLabel);
+      details.appendChild(feeLine);
+    }
+  }
+
+""" + _BALADIYA_FOOTER_SCRIPT_ANCHOR
+if "feeLine.textContent = 'رسوم الزيارة المنزلية: '" not in _BALADIYA_FRONTEND_APP_JS:
+    if _BALADIYA_FRONTEND_APP_JS.count(_BALADIYA_FOOTER_SCRIPT_ANCHOR) != 1:
+        raise RuntimeError("Could not safely add the municipality fee breakdown.")
+    _BALADIYA_FRONTEND_APP_JS = _BALADIYA_FRONTEND_APP_JS.replace(_BALADIYA_FOOTER_SCRIPT_ANCHOR, _BALADIYA_FOOTER_SCRIPT, 1)
+
+_BALADIYA_FRONTEND_APP_JS_PATH.write_text(_BALADIYA_FRONTEND_APP_JS, encoding="utf-8")
+
+
+_BALADIYA_FRONTEND_CSS = _BALADIYA_FRONTEND_CSS_PATH.read_text(encoding="utf-8")
+if "/* Municipality pricing management */" not in _BALADIYA_FRONTEND_CSS:
+    _BALADIYA_FRONTEND_CSS += r"""
+
+/* Municipality pricing management */
+.baladiyat-manager { display:flex; min-width:0; width:100%; flex-direction:column; gap:14px; direction:rtl; text-align:right; }
+.baladiyat-manager-header { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; padding:16px; border:1px solid rgba(148,170,196,.16); border-radius:16px; background:linear-gradient(145deg,rgba(31,39,54,.76),rgba(13,17,26,.82)); }
+.baladiyat-manager-header > div { min-width:0; }
+.baladiyat-manager-header span { display:block; margin-bottom:5px; color:var(--gold); font-size:.68rem; font-weight:800; }
+.baladiyat-manager-header h3 { margin:0 0 5px; color:var(--text-primary); font-size:1.02rem; line-height:1.55; }
+.baladiyat-manager-header p { margin:0; color:var(--text-secondary); font-size:.78rem; line-height:1.8; }
+.baladiyat-count { flex:0 0 auto; padding:7px 10px; border:1px solid rgba(214,180,125,.22); border-radius:999px; color:#efd5a7; background:rgba(181,135,72,.12); font-size:.75rem; white-space:nowrap; }
+.baladiyat-columns,.baladiya-row { display:grid; grid-template-columns:minmax(0,1.25fr) auto minmax(145px,.8fr); align-items:center; gap:14px; direction:rtl; }
+.baladiyat-columns { padding:0 15px 6px; color:var(--text-secondary); font-size:.72rem; font-weight:750; }
+.baladiyat-columns span:last-child { text-align:left; }
+.baladiyat-list { display:flex; min-width:0; flex-direction:column; gap:8px; }
+.baladiya-row { min-width:0; padding:11px 14px; border:1px solid rgba(255,255,255,.08); border-radius:13px; background:rgba(12,16,24,.58); transition:border-color .18s,background .18s; }
+.baladiya-row.is-on { border-color:rgba(89,170,131,.23); background:linear-gradient(110deg,rgba(28,79,64,.14),rgba(12,16,24,.58)); }
+.baladiya-row.is-off { border-color:rgba(173,121,93,.2); background:rgba(16,16,21,.58); opacity:.83; }
+.baladiya-name { display:flex; min-width:0; flex-direction:column; gap:4px; }
+.baladiya-name strong { color:var(--text-primary); font-size:.86rem; line-height:1.6; }
+.baladiya-name small { color:var(--text-secondary); font-size:.68rem; line-height:1.5; }
+.baladiya-switch { display:inline-flex; align-items:center; justify-content:center; width:52px; height:30px; padding:3px; border:1px solid rgba(255,255,255,.12); border-radius:999px; background:#353b47; cursor:pointer; transition:background .2s,border-color .2s; }
+.baladiya-switch.is-on { border-color:rgba(111,209,164,.48); background:linear-gradient(110deg,#267eaa,#36a878); box-shadow:0 0 13px rgba(54,168,120,.14); }
+.baladiya-switch-track { display:flex; width:100%; align-items:center; justify-content:flex-start; }
+.baladiya-switch-thumb { width:22px; height:22px; border-radius:50%; background:linear-gradient(145deg,#fff,#d6e0ea); box-shadow:0 2px 5px rgba(0,0,0,.3); transition:transform .22s; }
+.baladiya-switch.is-on .baladiya-switch-track { justify-content:flex-end; }
+.baladiya-switch:disabled { opacity:.5; cursor:wait; }
+.baladiya-fee-control { display:flex; min-width:0; flex-wrap:wrap; align-items:center; justify-content:flex-start; gap:6px; }
+.baladiya-fee-control label { width:100%; color:var(--text-secondary); font-size:.66rem; }
+.baladiya-fee-input { display:flex; min-width:0; align-items:center; gap:5px; padding:0 8px; border:1px solid rgba(211,179,128,.23); border-radius:9px; background:#10141d; }
+.baladiya-fee-input input { width:82px; min-width:0; height:34px; padding:0; border:0; outline:0; color:var(--text-primary); background:transparent; font:inherit; font-size:.8rem; text-align:left; direction:ltr; }
+.baladiya-fee-input span { color:#d8bd91; font-size:.72rem; }
+.baladiya-save-btn { min-height:34px; padding:0 10px; border:1px solid rgba(211,179,128,.25); border-radius:9px; color:#f0d6a8; background:rgba(179,132,67,.12); font:inherit; font-size:.7rem; font-weight:750; cursor:pointer; }
+.baladiya-save-btn:disabled { opacity:.55; cursor:wait; }
+.municipality-fee-hint { display:block; margin-top:6px; color:#d7bd94; font-size:.72rem; line-height:1.7; }
+.footer-total-detail { display:flex; min-width:0; flex-direction:column; gap:4px; }
+.footer-municipality-fee { color:#c9a875; font-size:.72rem; line-height:1.55; }
+@media (max-width:680px) {
+  .baladiyat-manager-header { padding:12px; flex-direction:column; }
+  .baladiyat-columns { display:none; }
+  .baladiya-row { grid-template-columns:minmax(0,1fr) auto; gap:10px; padding:12px; }
+  .baladiya-name { grid-column:1; grid-row:1; }
+  .baladiya-switch { grid-column:2; grid-row:1; }
+  .baladiya-fee-control { grid-column:1 / -1; display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; }
+  .baladiya-fee-control label { grid-column:1 / -1; }
+  .baladiya-fee-input { width:100%; }
+  .baladiya-fee-input input { width:100%; }
+}
+"""
+    _BALADIYA_FRONTEND_CSS_PATH.write_text(_BALADIYA_FRONTEND_CSS, encoding="utf-8")
+
+_barberdz_baladiya_frontend_initialized = True
