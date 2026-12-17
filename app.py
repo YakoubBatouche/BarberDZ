@@ -6569,7 +6569,7 @@ def _patch_booking_back_and_same_day_cutoff():
             try:
                 _local_now = _booking_datetime.datetime.now(
                     _BookingZoneInfo("Africa/Algiers")
-                )
+                ).replace(second=0, microsecond=0)
                 _target_date = _booking_datetime.date.fromisoformat(str(target_date_str))
             except (TypeError, ValueError):
                 return _availability
