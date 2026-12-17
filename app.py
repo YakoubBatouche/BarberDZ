@@ -9081,6 +9081,7 @@ if _visit_modes_css_marker not in _visit_modes_css:
 _barberdz_visit_modes_initialized = True
 
 
+import json
 _BALADIYA_BACKEND_APP_JS = Path("/tmp/lumiere-barber-runtime/static/js/app.js").read_text(encoding="utf-8")
 import re as _baladiya_re
 _BALADIYA_BACKEND_MATCH = _baladiya_re.search(r"const ALGIERS_MUNICIPALITIES\s*=\s*(\[.*?\]);", _BALADIYA_BACKEND_APP_JS, _baladiya_re.S)
