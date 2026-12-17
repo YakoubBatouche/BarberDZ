@@ -9396,16 +9396,28 @@ _BALADIYA_TAB_LISTENERS = r"""  els.barberModalBody.querySelectorAll('[data-bala
       }
       const fee = Math.round(enteredFee);
       button.disabled = true;
+      let saved;
       try {
-        const saved = await api.updateMunicipalitySettings({ municipality: value, enabled: current.enabled !== false, fee });
-        state.municipalitySettings[value] = { enabled: saved.enabled !== false, fee: Number(saved.fee || 0) };
-        renderBarberModal();
-        const label = (ALGIERS_MUNICIPALITIES.find((item) => item.value === value) || {}).ar || '';
-        showToast('تم حفظ رسوم ' + label + '.');
+        saved = await api.updateMunicipalitySettings({
+          municipality: value,
+          enabled: current.enabled !== false,
+          fee,
+        });
       } catch (error) {
         button.disabled = false;
         showToast(error.message || 'تعذر حفظ سعر البلدية.', true);
+        return;
       }
+
+      const savedFee = Number.isFinite(Number(saved.fee)) ? Number(saved.fee) : fee;
+      state.municipalitySettings[value] = {
+        enabled: saved.enabled !== false,
+        fee: savedFee,
+      };
+      if (feeInput) feeInput.value = String(savedFee);
+      button.disabled = false;
+      const label = (ALGIERS_MUNICIPALITIES.find((item) => item.value === value) || {}).ar || '';
+      showToast('تم حفظ رسوم ' + label + '.');
     });
   });
 
