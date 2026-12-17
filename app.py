@@ -6930,3 +6930,81 @@ def _patch_arabic_default_and_registration_email():
     
 
 _patch_arabic_default_and_registration_email()
+
+
+def _patch_logout_confirmation_execution():
+    """Call the app's actual logout flow directly from the confirmation dialog."""
+    import logging as _logout_patch_logging
+
+    _logger = _logout_patch_logging.getLogger("barber.logout-confirmation")
+    _runtime = Path("/tmp/lumiere-barber-runtime/static")
+    _app_path = _runtime / "js" / "app.js"
+    _index_path = _runtime / "index.html"
+    if not _app_path.is_file() or not _index_path.is_file():
+        raise RuntimeError("Could not locate the logout confirmation assets.")
+
+    _app = _app_path.read_text(encoding="utf-8")
+    _helper_marker = "window.__barberDZPerformLogout = async function(trigger) {"
+    _helper = r"""window.__barberDZPerformLogout = async function(trigger) {
+  const isBarberPortalLogout = Boolean(trigger && trigger.id === 'barber-modal-close');
+  if (isBarberPortalLogout) {
+    try { await api.logout(); } catch { /* local credentials are cleared regardless */ }
+    setToken('');
+    state.user = null;
+    state.barberBookings = [];
+    state.barberServices = [];
+    state.barberClosedDays = [];
+    state.barberStats = { today: 0, upcoming: 0, cancelled: 0, completed: 0 };
+    renderBarberModal();
+    closeModal(els.barberModal);
+    return;
+  }
+
+  const logoutButton = document.getElementById('btn-client-logout') || trigger;
+  if (logoutButton) setButtonLoading(logoutButton, 'Signing out...');
+  try { await api.logout(); } catch { /* local credentials are cleared regardless */ }
+  setToken('');
+  state.user = null;
+  state.myBookings = [];
+  renderTopBar();
+  showToast('Signed out cleanly.');
+};"""
+    if _helper_marker not in _app:
+        _init_marker = "\ninit();"
+        if _app.count(_init_marker) != 1:
+            raise RuntimeError("Could not safely locate the app initialization point for logout handling.")
+        _app = _app.replace(_init_marker, "\n" + _helper + _init_marker, 1)
+        _app_path.write_text(_app, encoding="utf-8")
+
+    _html = _index_path.read_text(encoding="utf-8")
+    _old_confirm = """      confirm.addEventListener('click', () => {
+        close();
+        window.__barberDZConfirmedLogout = trigger;
+        trigger.click();
+        window.setTimeout(() => {
+          if (window.__barberDZConfirmedLogout === trigger) window.__barberDZConfirmedLogout = null;
+        }, 1200);
+      });"""
+    _new_confirm = """      confirm.addEventListener('click', async () => {
+        confirm.disabled = true;
+        close();
+        if (typeof window.__barberDZPerformLogout === 'function') {
+          await window.__barberDZPerformLogout(trigger);
+          return;
+        }
+        // Safe fallback for a delayed module load; the normal path uses the direct handler above.
+        window.__barberDZConfirmedLogout = trigger;
+        trigger.click();
+        window.setTimeout(() => {
+          if (window.__barberDZConfirmedLogout === trigger) window.__barberDZConfirmedLogout = null;
+        }, 1200);
+      });"""
+    if _old_confirm in _html:
+        _html = _html.replace(_old_confirm, _new_confirm, 1)
+    elif _new_confirm not in _html:
+        raise RuntimeError("Could not safely replace the logout confirmation action.")
+    _index_path.write_text(_html, encoding="utf-8")
+    _logger.info("Connected the logout confirmation button directly to the existing client and barber logout actions.")
+
+
+_patch_logout_confirmation_execution()
