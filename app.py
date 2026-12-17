@@ -9167,7 +9167,7 @@ async def _barberdz_update_municipality(request: _BarberRequest):
         fee_number = float(data.get("fee", 0))
         if not 0 <= fee_number <= 100000:
             raise ValueError
-        fee = int(round(fee_number))
+        fee = int(fee_number + 0.5)
     except (TypeError, ValueError, OverflowError):
         return _BarberJSONResponse({"ok": False, "error": "يجب أن يكون السعر بين 0 و100000 دج."}, status_code=400)
     with _barber_push_db.get_connection() as conn:
