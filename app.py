@@ -8043,3 +8043,85 @@ if (IS_DEDICATED_BARBER_PORTAL) {
 
 _patch_barber_dashboard_arabic_refresh()
 
+
+# Client-facing barber profile copy and loading screen polish only.
+# This changes static dialog markup text and CSS; it does not alter handlers or app functions.
+_client_ui_index_path = Path('/tmp/lumiere-barber-runtime/static/index.html')
+if not _client_ui_index_path.is_file():
+    raise RuntimeError('Could not locate the client homepage for the barber profile/loading-screen update.')
+_client_ui_html = _client_ui_index_path.read_text(encoding='utf-8')
+_client_ui_replacements = [
+    ("'<div class=\"bdz-dialog-emblem\" aria-hidden=\"true\">H</div>' +", "'' +"),
+    ("'<p class=\"bdz-dialog-eyebrow\">Meet your barber</p>' +", "'' +"),
+    ("'<h2 id=\"bdz-profile-title\">Hassan</h2>' +", "'<h2 id=\"bdz-profile-title\" lang=\"ar\" dir=\"rtl\">حسان الحلا</h2>' +"),
+    ("'<p class=\"bdz-dialog-role\">Barber at Lumière</p>' +", "'' +"),
+    ("'<p class=\"bdz-dialog-copy\">A personal, detail-focused approach to men’s grooming. Every appointment is shaped around your preferred style, with care and attention from the first consultation to the final finish.</p>' +", "'<p class=\"bdz-dialog-copy\" lang=\"ar\" dir=\"rtl\">مرحبًا، أنا الحلاق حسان، حلاق محترف لدي أكثر من 40 عامًا من الخبرة في هذا المجال. مع هذه المنصة الجديدة، ستتمكن من حجز قصة شعرك التالية بسهولة ويسر دون إضاعة الوقت في المستقبل!</p>' +"),
+]
+for _old, _new in _client_ui_replacements:
+    _count = _client_ui_html.count(_old)
+    if _count != 1:
+        raise RuntimeError('Could not safely locate one barber profile content fragment: ' + _old[:72])
+    _client_ui_html = _client_ui_html.replace(_old, _new, 1)
+_old_font_link = '<link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700&family=Noto+Sans+Arabic:wght@400;500;600;700&display=swap" rel="stylesheet" />'
+_new_font_link = '<link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@400;500;600;700&family=Noto+Sans+Arabic:wght@400;500;600;700&family=Tajawal:wght@400;500;600;700;800&display=swap" rel="stylesheet" />'
+if _old_font_link in _client_ui_html:
+    _client_ui_html = _client_ui_html.replace(_old_font_link, _new_font_link, 1)
+elif _new_font_link not in _client_ui_html:
+    raise RuntimeError('Could not safely add Tajawal to the homepage font request.')
+_client_ui_style = r'''<style id="barber-profile-loader-polish">
+/* Barber profile: only the requested Arabic name and biography remain visible. */
+#bdz-interaction-dialog .bdz-dialog { direction:rtl; text-align:right; }
+#bdz-interaction-dialog .bdz-dialog-emblem,
+#bdz-interaction-dialog .bdz-dialog-eyebrow,
+#bdz-interaction-dialog .bdz-dialog-role,
+#bdz-interaction-dialog .bdz-dialog-actions { display:none !important; }
+#bdz-interaction-dialog #bdz-profile-title {
+  direction:rtl; text-align:right; margin:2px 0 15px;
+  font-family:'Tajawal',sans-serif; font-size:27px; font-weight:800;
+  letter-spacing:0; line-height:1.5;
+}
+#bdz-interaction-dialog .bdz-dialog-copy {
+  direction:rtl; text-align:right; width:100%; max-width:390px; margin:0;
+  font-family:'Tajawal',sans-serif; font-size:17px; font-weight:500;
+  letter-spacing:0; line-height:2; color:#e6eaf0;
+}
+/* Larger centered loader emblem and Tajawal Arabic typography. */
+#barber-site-loader .barber-loader-content {
+  width:min(360px,100%); gap:16px;
+}
+#barber-site-loader .barber-loader-emblem {
+  width:88px; height:88px; flex:0 0 88px;
+}
+#barber-site-loader .barber-loader-emblem img {
+  display:block; width:74px; height:74px; max-width:100%; max-height:100%; object-fit:contain;
+}
+#barber-site-loader .barber-loader-wordmark {
+  margin-top:7px; font-family:'Tajawal',sans-serif !important;
+  font-size:20px; font-weight:800; line-height:1.6;
+  letter-spacing:0 !important; text-indent:0 !important; word-spacing:normal;
+  direction:rtl; unicode-bidi:plaintext; text-rendering:optimizeLegibility;
+}
+#barber-site-loader .barber-loader-caption {
+  font-family:'Tajawal',sans-serif !important; font-size:15px; font-weight:500;
+  line-height:1.7; letter-spacing:0 !important; text-indent:0 !important;
+  direction:rtl; unicode-bidi:plaintext; text-rendering:optimizeLegibility;
+}
+@media (max-width:600px) {
+  #barber-site-loader .barber-loader-emblem { width:88px; height:88px; }
+  #barber-site-loader .barber-loader-wordmark {
+    font-size:21px; letter-spacing:0 !important; text-indent:0 !important;
+    word-spacing:normal; white-space:normal;
+  }
+  #barber-site-loader .barber-loader-caption {
+    font-size:16px; letter-spacing:0 !important; text-indent:0 !important;
+    word-spacing:normal; white-space:normal;
+  }
+}
+</style>
+'''
+if 'id="barber-profile-loader-polish"' not in _client_ui_html:
+    if _client_ui_html.count('</head>') != 1:
+        raise RuntimeError('Could not safely inject client profile/loading-screen styles.')
+    _client_ui_html = _client_ui_html.replace('</head>', _client_ui_style + '</head>', 1)
+_client_ui_index_path.write_text(_client_ui_html, encoding='utf-8')
+
