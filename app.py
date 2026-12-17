@@ -7555,3 +7555,445 @@ def _patch_login_home_and_barber_schedule_controls():
 
 
 _patch_login_home_and_barber_schedule_controls()
+
+
+
+def _patch_barber_dashboard_arabic_refresh():
+    """Apply Arabic-only barber dashboard, inline calendar details and sliding switches."""
+    import re as _barber_re
+    from pathlib import Path as _barber_Path
+
+    _root = _barber_Path("/tmp/lumiere-barber-runtime/static")
+    _js_path = _root / "js" / "app.js"
+    _css_path = _root / "css" / "styles.css"
+    _html_path = _root / "barber.html"
+    if not _js_path.is_file() or not _css_path.is_file() or not _html_path.is_file():
+        raise RuntimeError("Could not locate barber dashboard assets.")
+
+    _html = _html_path.read_text(encoding="utf-8")
+    _html = _html.replace("<title>Barber Hacen | Dashboard</title>", "<title>لوحة التحكم</title>", 1)
+    _html = _barber_re.sub(r'<header class="portal-topline">.*?</header>\s*', "", _html, count=1, flags=_barber_re.S)
+    _html = _barber_re.sub(r'<div class="portal-heading">.*?</div>\s*', "", _html, count=1, flags=_barber_re.S)
+    _html = _html.replace('aria-label="Sign out"', 'aria-label="تسجيل الخروج"', 1)
+    _html_path.write_text(_html, encoding="utf-8")
+
+    _js = _js_path.read_text(encoding="utf-8")
+    _js = _js.replace("const language = getLocale();", "const language = IS_DEDICATED_BARBER_PORTAL ? 'ar' : getLocale();", 1)
+
+    # Minimal login form with no extra heading, explanatory copy or visible button text.
+    _render_start = _js.find("function renderBarberModal() {")
+    _login_start = _js.find("    barberPanel.classList.add('login-mode');", _render_start)
+    _login_end = _js.find("    bindPasswordToggles(els.barberModalBody);", _login_start)
+    if _render_start < 0 or _login_start < 0 or _login_end < 0:
+        raise RuntimeError("Could not locate barber login markup.")
+    _login = r"""    barberPanel.classList.add('login-mode');
+    els.barberModalClose.hidden = true;
+    els.barberModal.setAttribute('dir', 'rtl');
+    els.barberModal.setAttribute('lang', 'ar');
+    els.barberModalTitle.textContent = 'لوحة التحكم';
+    els.barberModalTitle.setAttribute('dir', 'rtl');
+    els.barberModalBody.setAttribute('dir', 'rtl');
+    els.barberModalBody.innerHTML =
+      '<form class="form-grid barber-login-minimal" id="barber-login-form" dir="rtl" autocomplete="on">' +
+        '<div id="barber-login-err" aria-live="polite"></div>' +
+        '<input class="text-input" id="barber-id" name="username" type="text" placeholder="رقم الهاتف أو المعرّف أو البريد الإلكتروني" aria-label="رقم الهاتف أو المعرّف أو البريد الإلكتروني" autocomplete="username" required />' +
+        '<div class="input-wrap barber-login-password-wrap">' +
+          '<input class="text-input has-toggle" id="barber-pw" name="password" type="password" placeholder="كلمة المرور" aria-label="كلمة المرور" autocomplete="current-password" required />' +
+          '<button type="button" class="pw-toggle-btn" data-toggle-pw="barber-pw" aria-label="إظهار كلمة المرور" title="إظهار كلمة المرور">' + UI_ICONS.eye + '</button>' +
+        '</div>' +
+        '<button class="btn btn-primary barber-login-submit" type="submit" aria-label="تسجيل الدخول" title="تسجيل الدخول"><span aria-hidden="true">↵</span></button>' +
+      '</form>';
+"""
+    _js = _js[:_login_start] + _login + _js[_login_end:]
+    _js = _js.replace("submitButton.textContent = 'Signing in…';", "submitButton.textContent = 'جارٍ تسجيل الدخول…';", 1)
+    _js = _js.replace("escapeHtml(err.message || 'Sign in failed. Please try again.')", "escapeHtml(barberArabicErrorMessage(err.message))", 1)
+
+    # Replace existing branded titles with the one Arabic dashboard title.
+    _tick = chr(96)
+    _dollar = chr(36)
+    _old_title = "els.barberModalTitle.innerHTML = " + _tick + _dollar + "{UI_ICONS.shield}<span>LUMIÈRE · Barber Command Center</span>" + _tick + ";"
+    _js = _js.replace(_old_title, "els.barberModalTitle.textContent = 'لوحة التحكم';", 1)
+    _js = _js.replace(
+        "els.barberModalTitle.innerHTML = UI_ICONS.shield + '<span>Barber Hacen · Dashboard</span>';",
+        "els.barberModalTitle.textContent = 'لوحة التحكم';",
+        1,
+    )
+
+    # Calendar renderer: a date expands inside the calendar grid, and every label is Arabic.
+    _builder_start = _js.find("function buildBarberScheduleHtml() {")
+    _builder_end = _js.find("\nfunction bindBarberScheduleEvents()", _builder_start)
+    if _builder_start < 0 or _builder_end < 0:
+        raise RuntimeError("Could not locate barber calendar renderer.")
+    _builder = r"""function buildBarberScheduleHtml() {
+  const monthLabel = new Date(state.barberCalYear, state.barberCalMonth - 1, 1).toLocaleDateString('ar-DZ', { month: 'long', year: 'numeric' });
+  const firstWeekday = state.barberCalDays.length > 0 ? state.barberCalDays[0].weekday : 0;
+  const selectedDate = state.barberSelectedDate;
+  let daysHtml = '';
+  for (let i = 0; i < firstWeekday; i++) daysHtml += '<div class="cal-day empty"></div>';
+
+  let detailHtml = '';
+  if (selectedDate && state.barberSelectedSlotsLoading) {
+    detailHtml = '<section class="barber-day-detail barber-day-empty" aria-live="polite"><span class="ui-spinner" aria-hidden="true"></span><p>جارٍ تحميل تفاصيل اليوم…</p></section>';
+  } else if (selectedDate && state.barberSelectedDaySlots) {
+    const dayInfo = state.barberSelectedDaySlots;
+    const dateLabel = new Date(selectedDate + 'T12:00:00').toLocaleDateString('ar-DZ', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
+    const isDayClosed = Boolean(dayInfo.is_manual_closed);
+    const isDayEnabled = !isDayClosed;
+    const stateLabel = isDayClosed ? 'اليوم مغلق' : (dayInfo.is_fully_booked ? 'لا توجد أوقات متاحة' : 'اليوم مفتوح');
+    const labels = { available: 'متاح', blocked: 'متوقف', booked: 'محجوز', past: 'انتهى الوقت', closed: 'اليوم مغلق' };
+    const slotRows = (dayInfo.slots || []).map((slot) => {
+      const statusLabel = labels[slot.status] || 'غير متاح';
+      const locked = ['booked', 'past', 'closed'].includes(slot.status);
+      const enabled = slot.status === 'available';
+      const action = locked
+        ? '<span class="barber-slot-locked">' + statusLabel + '</span>'
+        : '<button type="button" role="switch" class="barber-switch barber-slot-switch ' + (enabled ? 'is-on' : 'is-off') + '" aria-checked="' + (enabled ? 'true' : 'false') + '" aria-label="' + (enabled ? 'إيقاف الفترة ' : 'تفعيل الفترة ') + slot.time + '" data-toggle-slot="' + selectedDate + '" data-slot-time="' + slot.time + '"><span class="barber-switch-thumb" aria-hidden="true"></span></button>';
+      return '<div class="barber-slot-row"><span class="barber-slot-time">' + slot.time + '</span><span class="barber-slot-status status-' + slot.status + '">' + statusLabel + '</span>' + action + '</div>';
+    }).join('');
+    detailHtml = '<section class="barber-day-detail">' +
+      '<div class="barber-day-detail-head"><div><span class="barber-day-detail-kicker">إدارة اليوم المحدد</span><h3>' + dateLabel + '</h3><p>' + dayInfo.available_count + ' فترة متاحة</p></div>' +
+      '<span class="barber-day-state ' + (isDayClosed ? 'is-closed' : 'is-open') + '">' + stateLabel + '</span></div>' +
+      '<div class="barber-day-detail-actions"><span>استقبال الحجوزات في هذا اليوم</span>' +
+      '<button type="button" role="switch" id="bcal-toggle-selected-day" class="barber-switch barber-day-switch ' + (isDayEnabled ? 'is-on' : 'is-off') + '" aria-checked="' + (isDayEnabled ? 'true' : 'false') + '" aria-label="' + (isDayEnabled ? 'إغلاق اليوم' : 'فتح اليوم') + '"><span class="barber-switch-thumb" aria-hidden="true"></span></button></div>' +
+      '<div class="barber-slot-list">' + slotRows + '</div></section>';
+  }
+
+  for (const d of state.barberCalDays) {
+    const cls = ['cal-day'];
+    if (d.is_past) cls.push('past');
+    else if (d.is_manual_closed) cls.push('closed');
+    else if (d.is_fully_booked) cls.push('selected');
+    if (d.date === selectedDate) cls.push('selected-day');
+    const tag = d.is_past ? '' : d.is_manual_closed ? 'مغلق' : d.is_fully_booked ? 'ممتلئ' : (d.available_count + ' متاح');
+    const dayButton = '<button type="button" class="' + cls.join(' ') + '" data-select-day="' + d.date + '" aria-pressed="' + (d.date === selectedDate ? 'true' : 'false') + '" aria-expanded="' + (d.date === selectedDate ? 'true' : 'false') + '" aria-label="إدارة يوم ' + d.day + '"' + (d.is_past ? ' disabled' : '') + '><span class="day-num">' + d.day + '</span>' + (tag ? '<span class="day-tag">' + tag + '</span>' : '') + '</button>';
+    daysHtml += d.date === selectedDate
+      ? '<div class="barber-calendar-expanded-day"><div class="barber-calendar-expanded-head">' + dayButton + '</div>' + detailHtml + '</div>'
+      : dayButton;
+  }
+
+  return '<div class="barber-schedule-content" dir="rtl"><div class="calendar-card">' +
+    '<div class="calendar-nav"><button class="cal-nav-btn" id="bcal-prev" type="button" aria-label="الشهر السابق">' + UI_ICONS.chevRight + '</button>' +
+    '<span class="calendar-month-label">' + monthLabel + '</span>' +
+    '<button class="cal-nav-btn" id="bcal-next" type="button" aria-label="الشهر التالي">' + UI_ICONS.chevLeft + '</button></div>' +
+    '<div class="calendar-weekdays" dir="ltr"><span>الاثنين</span><span>الثلاثاء</span><span>الأربعاء</span><span>الخميس</span><span>الجمعة</span><span>السبت</span><span>الأحد</span></div>' +
+    '<div class="calendar-grid" dir="ltr">' + daysHtml + '</div></div></div>';
+}"""
+    _js = _js[:_builder_start] + _builder + _js[_builder_end:]
+
+    # Use one accessible switch for each day/slot; keep the knob intact while requests run.
+    _binder_start = _js.find("function bindBarberScheduleEvents() {")
+    _binder_end = _js.find("\n\n\nif (!window.__barberNewBookingUiListener)", _binder_start)
+    if _binder_start < 0 or _binder_end < 0:
+        raise RuntimeError("Could not locate barber calendar event handlers.")
+    _binder = r"""function bindBarberScheduleEvents() {
+  document.getElementById('bcal-prev').addEventListener('click', async () => {
+    state.barberCalMonth -= 1;
+    if (state.barberCalMonth < 1) { state.barberCalMonth = 12; state.barberCalYear -= 1; }
+    state.barberSelectedDate = '';
+    state.barberSelectedDaySlots = null;
+    state.barberSelectedSlotsLoading = false;
+    await refreshBarberData();
+    renderBarberModal();
+  });
+  document.getElementById('bcal-next').addEventListener('click', async () => {
+    state.barberCalMonth += 1;
+    if (state.barberCalMonth > 12) { state.barberCalMonth = 1; state.barberCalYear += 1; }
+    state.barberSelectedDate = '';
+    state.barberSelectedDaySlots = null;
+    state.barberSelectedSlotsLoading = false;
+    await refreshBarberData();
+    renderBarberModal();
+  });
+  els.barberModalBody.querySelectorAll('[data-select-day]:not(:disabled)').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const selectedDate = btn.dataset.selectDay;
+      if (state.barberSelectedDate === selectedDate) {
+        state.barberSelectedDate = '';
+        state.barberSelectedDaySlots = null;
+        state.barberSelectedSlotsLoading = false;
+        renderBarberModal();
+        return;
+      }
+      state.barberSelectedDate = selectedDate;
+      state.barberSelectedDaySlots = null;
+      state.barberSelectedSlotsLoading = true;
+      renderBarberModal();
+      try {
+        const result = await api.getSlots(selectedDate);
+        if (state.barberSelectedDate === selectedDate) state.barberSelectedDaySlots = result;
+      } catch (error) {
+        showToast(error.message || 'تعذر تحميل تفاصيل هذا اليوم.', true);
+      } finally {
+        if (state.barberSelectedDate === selectedDate) {
+          state.barberSelectedSlotsLoading = false;
+          renderBarberModal();
+        }
+      }
+    });
+  });
+  const dayToggle = document.getElementById('bcal-toggle-selected-day');
+  if (dayToggle) dayToggle.addEventListener('click', async () => {
+    const selectedDate = state.barberSelectedDate;
+    if (!selectedDate) return;
+    dayToggle.disabled = true;
+    dayToggle.classList.add('is-loading');
+    try {
+      const result = await api.barberToggleClosedDay(selectedDate, 'Closed by Barber');
+      await refreshBarberData();
+      state.barberSelectedDaySlots = await api.getSlots(selectedDate);
+      state.barberSelectedSlotsLoading = false;
+      renderBarberModal();
+      showToast(result.is_manual_closed ? 'تم إغلاق اليوم.' : 'تم فتح اليوم مجدداً.');
+    } catch (error) {
+      dayToggle.disabled = false;
+      dayToggle.classList.remove('is-loading');
+      showToast(error.message || 'تعذر تحديث حالة اليوم.', true);
+    }
+  });
+  els.barberModalBody.querySelectorAll('[data-toggle-slot]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const selectedDate = btn.dataset.toggleSlot;
+      const selectedTime = btn.dataset.slotTime;
+      btn.disabled = true;
+      btn.classList.add('is-loading');
+      try {
+        const result = await api.barberToggleBlockedSlot(selectedDate, selectedTime);
+        await refreshBarberData();
+        state.barberSelectedDate = selectedDate;
+        state.barberSelectedDaySlots = await api.getSlots(selectedDate);
+        state.barberSelectedSlotsLoading = false;
+        renderBarberModal();
+        showToast(result.is_blocked ? 'تم إيقاف الفترة الزمنية.' : 'تم تفعيل الفترة الزمنية.');
+      } catch (error) {
+        btn.disabled = false;
+        btn.classList.remove('is-loading');
+        showToast(error.message || 'تعذر تحديث هذه الفترة.', true);
+      }
+    });
+  });
+}"""
+    _js = _js[:_binder_start] + _binder + _js[_binder_end:]
+
+    # Translate all static text on dashboard and action modals; retain user-entered names and notes.
+    _arabic_runtime = r"""
+function barberArabicText(value, useFallback = false) {
+  const raw = String(value == null ? '' : value);
+  const normalized = raw.trim().replace(/\s+/g, ' ');
+  const map = {
+    'Dashboard opened, but some information could not be refreshed.': 'تم فتح لوحة التحكم، لكن تعذر تحديث بعض المعلومات.',
+    'Could not load the barber dashboard.': 'تعذر تحميل لوحة التحكم.',
+    'Signing in...': 'جارٍ تسجيل الدخول…', 'Signing in…': 'جارٍ تسجيل الدخول…',
+    'You are signed in. Some dashboard information could not load; please refresh to retry.': 'تم تسجيل الدخول، لكن تعذر تحميل بعض بيانات اللوحة. حدّث الصفحة للمحاولة مجدداً.',
+    'Welcome back to the Barber Studio.': 'مرحباً بعودتك.',
+    'You are signed in, but the dashboard could not fully load. Please refresh to retry.': 'تم تسجيل الدخول، لكن تعذر تحميل لوحة التحكم بالكامل. حدّث الصفحة للمحاولة مجدداً.',
+    'Signed in successfully.': 'تم تسجيل الدخول بنجاح.', 'Signed out cleanly.': 'تم تسجيل الخروج بنجاح.',
+    'Sign out': 'تسجيل الخروج', 'Sign in failed. Please try again.': 'فشل تسجيل الدخول. تحقق من البيانات وحاول مجدداً.',
+    'Invalid credentials': 'بيانات الدخول غير صحيحة.', 'Invalid barber credentials.': 'بيانات دخول الحلاق غير صحيحة.',
+    'Reservation status': 'حالة الحجوزات',
+    'Reservations are open and clients can book.': 'الحجوزات مفتوحة ويمكن للعملاء الحجز.',
+    'Reservations are temporarily paused. No new bookings will be accepted.': 'الحجوزات متوقفة مؤقتاً ولن يتم قبول حجوزات جديدة.',
+    'Turn off reservations': 'إيقاف الحجوزات', 'Turn on reservations': 'تفعيل الحجوزات',
+    'Reservations paused.': 'تم إيقاف الحجوزات مؤقتاً.', 'Reservations resumed.': 'تم استئناف الحجوزات.',
+    'Could not update reservation status.': 'تعذر تحديث حالة الحجوزات.',
+    "Today's Sessions": 'مواعيد اليوم', 'Upcoming Confirmed': 'الحجوزات القادمة',
+    'Active Services': 'الخدمات النشطة', 'Completed': 'مكتمل',
+    'Booked Sessions': 'الحجوزات', 'Services Menu': 'الخدمات', 'Closed Days': 'جدول العمل',
+    'Customer Accounts': 'حسابات العملاء',
+    'Upcoming': 'القادمة', 'Today': 'اليوم', 'All': 'الكل', 'Cancelled': 'ملغاة', 'Confirmed': 'مؤكد',
+    'Cancelled by Barber': 'ألغاه الحلاق', 'Cancelled by Client': 'ألغاه العميل',
+    'Home visit': 'زيارة منزلية', 'At salon': 'في الصالون', 'Client': 'العميل',
+    'Client address': 'عنوان العميل', 'No address provided': 'لم يتم تقديم عنوان',
+    'Note Sent to Client': 'ملاحظة مرسلة للعميل', 'Call Client': 'اتصال بالعميل',
+    'Copy #': 'نسخ الرقم', 'Mark Done': 'تحديد كمكتمل', 'Cancel & Put Note': 'إلغاء وإضافة ملاحظة',
+    'Edit Note': 'تعديل الملاحظة', 'Search phone, ref, service...': 'ابحث برقم الهاتف أو المرجع أو الخدمة…',
+    'No bookings match this filter.': 'لا توجد حجوزات مطابقة لهذا الاختيار.',
+    'No bookings found.': 'لا توجد حجوزات.', 'No bookings yet.': 'لا توجد حجوزات بعد.',
+    'Session marked as completed.': 'تم تحديد الموعد كمكتمل.',
+    'Booking cancelled and note sent to client.': 'تم إلغاء الحجز وإرسال الملاحظة للعميل.',
+    'Client note updated.': 'تم تحديث ملاحظة العميل.',
+    'Changes update the client booking sheet immediately.': 'تُطبّق التغييرات مباشرة في صفحة حجز العملاء.',
+    'Add Service': 'إضافة خدمة', '(Hidden)': '(مخفية)', 'Hidden': 'مخفي',
+    'Hide': 'إخفاء', 'Show': 'إظهار', 'Edit': 'تعديل', 'Salon': 'الصالون', 'Home': 'المنزل',
+    'Service hidden from booking menu.': 'تم إخفاء الخدمة من قائمة الحجز.',
+    'Service activated.': 'تم تفعيل الخدمة.', 'Service removed.': 'تم حذف الخدمة.',
+    'Hiding...': 'جارٍ الإخفاء…', 'Showing...': 'جارٍ الإظهار…', 'Removing...': 'جارٍ الحذف…',
+    'Saving...': 'جارٍ الحفظ…', 'Updating...': 'جارٍ التحديث…',
+    'Edit Service': 'تعديل الخدمة', 'New Studio Service': 'إضافة خدمة جديدة',
+    'Service Name': 'اسم الخدمة', 'e.g. Executive Fade & Rinse': 'مثال: قص وتصفيف الشعر',
+    'Description': 'الوصف', 'Describe what is included...': 'اكتب تفاصيل الخدمة…',
+    'Salon price (DZD)': 'السعر في الصالون (دج)', 'Home visit price (DZD)': 'السعر للزيارة المنزلية (دج)',
+    'Duration (min)': 'المدة (دقيقة)', 'Icon': 'الأيقونة', 'Cancel': 'إلغاء', 'Back': 'رجوع',
+    'Save Changes': 'حفظ التغييرات', 'Create Service': 'إنشاء الخدمة',
+    'Saving changes...': 'جارٍ حفظ التغييرات…', 'Creating service...': 'جارٍ إنشاء الخدمة…',
+    'Cancel Booking & Notify Client': 'إلغاء الحجز وإبلاغ العميل',
+    'Update Barber Note': 'تحديث ملاحظة الحلاق',
+    'Running behind schedule today — please pick another open hour.': 'يوجد تأخير في المواعيد اليوم، يرجى اختيار ساعة أخرى متاحة.',
+    'Studio emergency closure — kindly rebook at your convenience.': 'إغلاق طارئ للصالون، يرجى إعادة الحجز في الوقت المناسب لكم.',
+    'Apologies, I need to reschedule this slot. Call me to arrange priority seating.': 'نعتذر، أحتاج إلى تغيير هذا الموعد. يرجى الاتصال بي لتحديد موعد بديل.',
+    "Note sent to client's booking list": 'الملاحظة التي ستظهر في قائمة حجوزات العميل',
+    'Write a clear message for the client...': 'اكتب رسالة واضحة للعميل…',
+    'Confirm Cancel & Send Note': 'تأكيد الإلغاء وإرسال الملاحظة', 'Save Note': 'حفظ الملاحظة',
+    'Create Barber Account': 'إنشاء حساب حلاق', 'Barber Accounts': 'حسابات الحلاقين',
+    'Phone or ID': 'رقم الهاتف أو المعرّف', 'Password': 'كلمة المرور',
+    'Active': 'نشط', 'Inactive': 'غير نشط', 'Account Management': 'إدارة الحسابات',
+    'Search accounts...': 'ابحث عن حساب…', 'No accounts found.': 'لم يتم العثور على حسابات.',
+    'Save': 'حفظ', 'Delete': 'حذف', 'Enable': 'تفعيل', 'Disable': 'إيقاف', 'Create': 'إنشاء', 'Update': 'تحديث'
+  };
+  if (Object.prototype.hasOwnProperty.call(map, normalized)) return map[normalized];
+  let translated = normalized.replace(/\s+at\s+/gi, ' في ').replace(/\bmin\b/gi, 'دقيقة').replace(/\bDZD\b/gi, 'دج');
+  const copied = translated.match(/^Copied\s+(.+)$/i);
+  if (copied) return 'تم نسخ الرقم ' + copied[1];
+  const phone = translated.match(/^Phone:\s*(.+)$/i);
+  if (phone) return 'رقم الهاتف: ' + phone[1];
+  if (useFallback && /[A-Za-zÀ-ÿ]/.test(translated)) return 'تعذر إتمام العملية. يرجى المحاولة مرة أخرى.';
+  return raw;
+}
+function barberArabicErrorMessage(message) {
+  return barberArabicText(message || 'تعذر تسجيل الدخول. تحقق من البيانات وحاول مجدداً.', true);
+}
+function localizeBarberDashboardArabic() {
+  if (els.barberModal) {
+    els.barberModal.setAttribute('dir', 'rtl');
+    els.barberModal.setAttribute('lang', 'ar');
+    if (els.barberModalTitle) {
+      els.barberModalTitle.textContent = 'لوحة التحكم';
+      els.barberModalTitle.setAttribute('dir', 'rtl');
+    }
+    if (els.barberModalBody) els.barberModalBody.setAttribute('dir', 'rtl');
+  }
+  const roots = [els.barberModalTitle, els.barberModalBody, els.actionModalTitle, els.actionModalBody].filter(Boolean);
+  for (const root of roots) {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const node of nodes) {
+      const parent = node.parentElement;
+      if (!parent || parent.closest('script,style,svg,.barber-client-name,.barber-client-meta,.phone-highlight,.booking-ref,.booking-location-value,.svc-chip,.service-desc,#svc-name,#svc-desc,#barber-note-textarea')) continue;
+      if (parent.closest('.service-name') && !parent.closest('.optional-tag')) continue;
+      if (parent.closest('.barber-note-callout') && !parent.closest('strong')) continue;
+      const result = barberArabicText(node.nodeValue, true);
+      if (result !== node.nodeValue) node.nodeValue = result;
+    }
+    root.querySelectorAll('[placeholder],[aria-label],[title],[aria-roledescription]').forEach((element) => {
+      for (const attribute of ['placeholder','aria-label','title','aria-roledescription']) {
+        if (!element.hasAttribute(attribute)) continue;
+        const value = element.getAttribute(attribute);
+        const result = barberArabicText(value, true);
+        if (result !== value) element.setAttribute(attribute, result);
+      }
+    });
+  }
+}
+const _barberRenderBeforeArabic = renderBarberModal;
+renderBarberModal = function() {
+  const result = _barberRenderBeforeArabic.apply(this, arguments);
+  localizeBarberDashboardArabic();
+  return result;
+};
+const _barberOpenModalBeforeArabic = openModal;
+openModal = function(overlay) {
+  const result = _barberOpenModalBeforeArabic.apply(this, arguments);
+  if (overlay === els.actionModal && state.user && ['barber','admin'].includes(state.user.role)) localizeBarberDashboardArabic();
+  return result;
+};
+const _barberToastBeforeArabic = showToast;
+showToast = function(message, isError = false) {
+  if (state.user && ['barber','admin'].includes(state.user.role)) message = barberArabicText(message, true);
+  return _barberToastBeforeArabic(message, isError);
+};
+if (IS_DEDICATED_BARBER_PORTAL) {
+  document.documentElement.lang = 'ar';
+  document.documentElement.dir = 'rtl';
+  document.body.setAttribute('dir', 'rtl');
+}
+"""
+    _js += "\n" + _arabic_runtime
+
+    _dollar = chr(36)
+    _js = _js.replace(_dollar + "{b.total_duration} min</div>", _dollar + "{b.total_duration} دقيقة</div>", 1)
+    _date_old = _dollar + "{escapeHtml(formatReadableDate(b.booking_date))} at " + _dollar + "{escapeHtml(b.booking_time)}"
+    _date_new = _dollar + "{escapeHtml(new Date(String(b.booking_date).slice(0, 10) + 'T12:00:00').toLocaleDateString('ar-DZ', { day: 'numeric', month: 'long', year: 'numeric' }))} في " + _dollar + "{escapeHtml(b.booking_time)}"
+    _js = _js.replace(_date_old, _date_new, 1)
+    _js = _js.replace("escapeHtml(b.client_name || 'Client')", "escapeHtml(b.client_name || 'العميل')", 1)
+    _js_path.write_text(_js, encoding="utf-8")
+
+    _css = _css_path.read_text(encoding="utf-8")
+    _css_marker = "/* Arabic-only barber dashboard and animated availability switches */"
+    if _css_marker not in _css:
+        _css += r"""
+/* Arabic-only barber dashboard and animated availability switches */
+.barber-portal-page #barber-modal .modal-header { direction:rtl; justify-content:space-between; text-align:right; }
+.barber-portal-page #barber-modal .modal-title { width:100%; direction:rtl; justify-content:flex-start; text-align:right; font-family:'Alexandria',sans-serif; }
+.barber-portal-page #barber-modal .modal-title svg { display:none; }
+.barber-portal-page #barber-modal .modal-body { direction:rtl; text-align:right; }
+.barber-portal-page #barber-modal .barber-schedule-content { direction:rtl; }
+.barber-portal-page #barber-modal .calendar-nav { direction:rtl; }
+.barber-portal-page #barber-modal .calendar-grid,
+.barber-portal-page #barber-modal .calendar-weekdays { direction:ltr; }
+.barber-portal-page #barber-modal .calendar-weekdays span { direction:rtl; text-align:center; font-family:'Alexandria',sans-serif; }
+.barber-portal-page #barber-modal .barber-day-detail,
+.barber-portal-page #barber-modal .barber-day-detail-head,
+.barber-portal-page #barber-modal .barber-day-detail-actions,
+.barber-portal-page #barber-modal .barber-slot-row { direction:rtl; text-align:right; }
+.barber-portal-page #barber-modal .barber-calendar-expanded-day {
+  grid-column:1 / -1; width:100%; display:grid; gap:12px; padding:13px;
+  border:1px solid rgba(212,175,122,.28); border-radius:16px;
+  background:linear-gradient(145deg,rgba(25,32,42,.98),rgba(15,20,28,.99));
+  animation:barber-day-expand .24s ease-out both; direction:rtl;
+}
+.barber-portal-page #barber-modal .barber-calendar-expanded-head { display:flex; justify-content:flex-start; }
+.barber-portal-page #barber-modal .barber-calendar-expanded-head .cal-day { width:74px; min-height:58px; outline:2px solid #d4af7a; outline-offset:2px; }
+.barber-portal-page #barber-modal .barber-calendar-expanded-day .barber-day-detail { margin:0; width:100%; box-sizing:border-box; }
+@keyframes barber-day-expand { from { opacity:0; transform:translateY(-7px); } to { opacity:1; transform:translateY(0); } }
+.barber-portal-page #barber-modal .barber-switch {
+  position:relative; display:inline-flex; align-items:center; justify-content:flex-start;
+  flex:0 0 50px; width:50px; min-width:50px; height:28px; min-height:28px;
+  padding:3px; border:0; border-radius:999px; background:#46505f;
+  direction:ltr; cursor:pointer; transition:background .22s ease, box-shadow .22s ease, opacity .2s ease;
+  vertical-align:middle; box-shadow:inset 0 1px 3px rgba(0,0,0,.28);
+}
+.barber-portal-page #barber-modal .barber-switch.is-on { background:#27966d; box-shadow:0 0 0 3px rgba(39,150,109,.12),inset 0 1px 3px rgba(0,0,0,.2); }
+.barber-portal-page #barber-modal .barber-switch.is-off { background:#515b69; }
+.barber-portal-page #barber-modal .barber-switch-thumb {
+  display:block; width:22px; height:22px; flex:0 0 22px; border-radius:50%;
+  background:#fff; box-shadow:0 1px 4px rgba(0,0,0,.28);
+  transform:translateX(0); transition:transform .22s cubic-bezier(.2,.8,.2,1);
+}
+.barber-portal-page #barber-modal .barber-switch.is-on .barber-switch-thumb { transform:translateX(22px); }
+.barber-portal-page #barber-modal .barber-switch:disabled { cursor:wait; opacity:.65; }
+.barber-portal-page #barber-modal .barber-switch.is-loading .barber-switch-thumb { animation:barber-switch-pulse .65s ease-in-out infinite alternate; }
+@keyframes barber-switch-pulse { from { opacity:.65; } to { opacity:1; } }
+.barber-portal-page #barber-modal .barber-slot-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr) 50px; }
+.barber-portal-page #barber-modal .barber-slot-row .barber-slot-time { text-align:right; }
+.barber-portal-page #barber-modal .barber-slot-row .barber-slot-status { justify-self:start; }
+.barber-portal-page #barber-modal .barber-slot-row .barber-switch { justify-self:end; }
+.barber-portal-page #barber-modal .barber-day-detail-actions { flex-direction:row; }
+.barber-portal-page #barber-modal .barber-day-detail-actions > span { text-align:right; }
+.barber-portal-page #barber-modal .barber-day-detail-head h3,
+.barber-portal-page #barber-modal .barber-day-detail-head p { text-align:right; }
+.barber-portal-page #barber-modal .barber-day-detail-kicker { letter-spacing:0; }
+.barber-portal-page #barber-modal .barber-login-minimal {
+  width:min(100%,360px); margin:8px auto 18px; display:grid; gap:13px;
+  direction:rtl; text-align:right; padding:8px 0;
+}
+.barber-portal-page #barber-modal .barber-login-minimal .text-input {
+  min-height:50px; direction:rtl; text-align:right; font-family:'Alexandria',sans-serif;
+}
+.barber-portal-page #barber-modal .barber-login-password-wrap { direction:rtl; }
+.barber-portal-page #barber-modal .barber-login-password-wrap .text-input { padding-left:48px; padding-right:14px; }
+.barber-portal-page #barber-modal .barber-login-submit {
+  width:50px; height:48px; min-height:48px; justify-self:start; padding:0;
+  font-size:24px; line-height:1; display:grid; place-items:center;
+}
+.barber-portal-page #barber-modal .barber-login-submit span { transform:rotate(180deg); }
+@media (max-width:600px) {
+  .barber-portal-page #barber-modal .barber-calendar-expanded-day { padding:10px; }
+  .barber-portal-page #barber-modal .barber-slot-list { grid-template-columns:1fr; }
+  .barber-portal-page #barber-modal .barber-day-detail-actions { align-items:center; flex-direction:row; }
+}
+"""
+        _css_path.write_text(_css, encoding="utf-8")
+
+
+_patch_barber_dashboard_arabic_refresh()
+
