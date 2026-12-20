@@ -8147,8 +8147,8 @@ if _client_booking_app_js_path.is_file():
   if (!title || title.dataset.bookingsTitleGuard === 'true') return;
 
   const enforceBookingsTitle = () => {
-    if (title.textContent.replace(/\\s+/g, '') === 'حجوزاتي') {
-      title.setAttribute('aria-label', 'حجوزاتي');
+    if (title.textContent.replace(/\\s+/g, '') === 'تسجيل الدخول') {
+      title.setAttribute('aria-label', 'تسجيل الدخول');
       return;
     }
 
