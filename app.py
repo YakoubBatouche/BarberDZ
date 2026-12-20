@@ -4447,7 +4447,7 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
 
     const heading = findModalHeading();
     if (heading && (panel || loginForm)) {
-      setHeadingText(heading, panel ? t.registerTitle : 'تسجيل الدخول');
+      setHeadingText(heading, panel ? t.registerTitle : (locale === 'ar' ? 'تسجيل الدخول' : locale === 'fr' ? 'Se connecter' : 'Log in'));
       heading.classList.toggle('client-auth-title-tajawal', isArabic);
       heading.dir = isArabic ? 'rtl' : 'ltr';
     }
@@ -8124,15 +8124,15 @@ if _client_booking_app_js_path.is_file():
     _client_booking_titles = [
         (
             'els.clientModalTitle.innerHTML = `${UI_ICONS.user}<span>Client Account & Bookings</span>`;',
-            'els.clientModalTitle.innerHTML = `${UI_ICONS.user}<span>تسجيل الدخول</span>`;',
+            'els.clientModalTitle.innerHTML = `${UI_ICONS.user}<span>${getLocale() === \'ar\' ? \'تسجيل الدخول\' : getLocale() === \'fr\' ? \'Se connecter\' : \'Log in\'}</span>`;',
         ),
         (
             'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>My Bookings (${state.myBookings.length})</span>`;',
-            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>حجوزاتي</span>`;',
+            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>${getLocale() === \'ar\' ? \'حجوزاتي\' : getLocale() === \'fr\' ? \'Mes réservations\' : \'My reservations\'}</span>`;',
         ),
         (
             "els.clientModalTitle.innerHTML = '<span>My Bookings</span>';",
-            "els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>حجوزاتي</span>`;",
+            "els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>${getLocale() === \'ar\' ? \'حجوزاتي\' : getLocale() === \'fr\' ? \'Mes réservations\' : \'My reservations\'}</span>`;",
         ),
     ]
     for _old_title, _new_title in _client_booking_titles:
@@ -8144,7 +8144,8 @@ if _client_booking_app_js_path.is_file():
 _client_booking_i18n_path = Path("/tmp/lumiere-barber-runtime/static/js/i18n.js")
 if _client_booking_i18n_path.is_file():
     _client_booking_i18n = _client_booking_i18n_path.read_text(encoding="utf-8")
-    _client_booking_i18n_anchor = "  'My Bookings': ['Mes réservations', 'حجوزاتي'],"
+    _client_booking_i18n_anchor = "  'My Bookings': ['Mes réservations', 'حجوزاتي'],
+  'My reservations': ['Mes réservations', 'حجوزاتي'],"
     _client_booking_i18n_entry = _client_booking_i18n_anchor + chr(10) + "  'Reserve Your Chair': ['Réservez votre fauteuil', 'احجز كرسيك'],"
     if _client_booking_i18n_anchor not in _client_booking_i18n:
         if "'Reserve Your Chair':" not in _client_booking_i18n:
@@ -9580,3 +9581,175 @@ if "/* Municipality pricing management */" not in _BALADIYA_FRONTEND_CSS:
     _BALADIYA_FRONTEND_CSS_PATH.write_text(_BALADIYA_FRONTEND_CSS, encoding="utf-8")
 
 _barberdz_baladiya_frontend_initialized = True
+
+# English/French localization polish.
+_locale_app_js_path = Path("/tmp/lumiere-barber-runtime/static/js/app.js")
+if _locale_app_js_path.is_file():
+    _locale_app_js = _locale_app_js_path.read_text(encoding="utf-8")
+    _locale_price_old = "function formatPrice(value) { const amount = Number(value) || 0; return new Intl.NumberFormat(localeTag(), { maximumFractionDigits: 0 }).format(amount) + ' دج'; }"
+    _locale_price_new = "function formatPrice(value) { const amount = Number(value) || 0; return new Intl.NumberFormat(localeTag(), { maximumFractionDigits: 0 }).format(amount) + (getLocale() === 'ar' ? ' دج' : ' DZD'); }"
+    if _locale_price_old in _locale_app_js:
+        _locale_app_js = _locale_app_js.replace(_locale_price_old, _locale_price_new, 1)
+    elif _locale_price_new not in _locale_app_js:
+        raise RuntimeError("Could not safely localize the price currency label.")
+
+    _locale_fee_old = "feeLine.textContent = 'رسوم الزيارة المنزلية: ' + formatPrice(municipalityFee);"
+    _locale_fee_new = "feeLine.textContent = (getLocale() === 'ar' ? 'رسوم الزيارة المنزلية: ' : getLocale() === 'fr' ? 'Frais de visite à domicile : ' : 'Home visit fee: ') + formatPrice(municipalityFee);"
+    if _locale_fee_old in _locale_app_js:
+        _locale_app_js = _locale_app_js.replace(_locale_fee_old, _locale_fee_new, 1)
+    elif _locale_fee_new not in _locale_app_js:
+        raise RuntimeError("Could not safely localize the home-visit fee label.")
+    _locale_app_js_path.write_text(_locale_app_js, encoding="utf-8")
+
+
+_locale_i18n_path = Path("/tmp/lumiere-barber-runtime/static/js/i18n.js")
+if _locale_i18n_path.is_file():
+    _locale_i18n = _locale_i18n_path.read_text(encoding="utf-8")
+    _locale_sorted_anchor = "const SORTED_PHRASES = Object.entries(PHRASES).sort((a, b) => b[0].length - a[0].length);"
+    _locale_sorted_marker = "const SORTED_ARABIC_SOURCE_PHRASES = Object.entries(ARABIC_SOURCE_PHRASES).sort((a, b) => b[0].length - a[0].length);"
+    _locale_sorted_insertion = _locale_sorted_anchor + r"""
+
+// Translate legacy Arabic literals only in English and French.
+const ARABIC_SOURCE_PHRASES = Object.fromEntries(
+  Object.entries(PHRASES).map(([english, translations]) => [
+    translations[1],
+    [translations[0], english]
+  ])
+);
+Object.assign(ARABIC_SOURCE_PHRASES, {
+  'حجوزاتي': ['Mes réservations', 'My reservations'],
+  'تسجيل الدخول': ['Se connecter', 'Log in'],
+  'الحلاق حسان': ['Barbier Hacen', 'Barber Hacen'],
+  'جارٍ التجهيز...': ['Préparation en cours…', 'Preparing your studio…'],
+  'جارٍ تحميل موقع الحلاق حسان': ['Chargement du site de Barbier Hacen', 'Loading Barber Hacen website'],
+  'تغيير اللغة': ['Changer de langue', 'Change language'],
+  'رسوم الزيارة المنزلية:': ['Frais de visite à domicile :', 'Home visit fee:'],
+  'دج': ['DZD', 'DZD']
+});
+const SORTED_ARABIC_SOURCE_PHRASES = Object.entries(ARABIC_SOURCE_PHRASES).sort((a, b) => b[0].length - a[0].length);"""
+    if _locale_sorted_marker not in _locale_i18n:
+        if _locale_sorted_anchor not in _locale_i18n:
+            raise RuntimeError("Could not locate the localization phrase index.")
+        _locale_i18n = _locale_i18n.replace(_locale_sorted_anchor, _locale_sorted_insertion, 1)
+
+    _locale_translate_old = r"""function translateString(source) {
+  if (activeLocale === 'en') return source;
+  let output = source;
+  for (const [english, translations] of SORTED_PHRASES) {
+    const replacement = activeLocale === 'fr' ? translations[0] : translations[1];
+    if (output.includes(english)) output = output.split(english).join(replacement);
+  }
+  return output;
+}"""
+    _locale_translate_new = r"""function translateString(source) {
+  let output = source;
+
+  // Arabic literals are translated only in English and French.
+  if (activeLocale !== 'ar') {
+    for (const [arabic, translations] of SORTED_ARABIC_SOURCE_PHRASES) {
+      const replacement = activeLocale === 'fr' ? translations[0] : translations[1];
+      if (output.includes(arabic)) output = output.split(arabic).join(replacement);
+    }
+  }
+
+  if (activeLocale === 'en') return output;
+  for (const [english, translations] of SORTED_PHRASES) {
+    const replacement = activeLocale === 'fr' ? translations[0] : translations[1];
+    if (output.includes(english)) output = output.split(english).join(replacement);
+  }
+  return output;
+}"""
+    if _locale_translate_old in _locale_i18n:
+        _locale_i18n = _locale_i18n.replace(_locale_translate_old, _locale_translate_new, 1)
+    elif _locale_translate_new not in _locale_i18n:
+        raise RuntimeError("Could not safely update language translation behavior.")
+
+    _locale_set_anchor = "  document.documentElement.dir = locale === 'ar' ? 'rtl' : 'ltr';"
+    _locale_set_replacement = _locale_set_anchor + r"""
+  document.body.dir = locale === 'ar' ? 'rtl' : 'ltr';
+  if (locale === 'fr') document.title = 'Barbier Hacen — Salon de coiffure';
+  else if (locale === 'en') document.title = 'Barber Hacen — Barber Studio';
+  document.querySelectorAll('.brand-name-ar, #barber-site-loader .barber-loader-wordmark, #barber-site-loader .barber-loader-caption')
+    .forEach((element) => {
+      element.lang = locale === 'ar' ? 'ar' : locale;
+      element.dir = locale === 'ar' ? 'rtl' : 'ltr';
+    });"""
+    if _locale_set_replacement not in _locale_i18n:
+        if _locale_i18n.count(_locale_set_anchor) != 1:
+            raise RuntimeError("Could not safely locate document language direction handling.")
+        _locale_i18n = _locale_i18n.replace(_locale_set_anchor, _locale_set_replacement, 1)
+    _locale_i18n_path.write_text(_locale_i18n, encoding="utf-8")
+
+
+_locale_css_path = Path("/tmp/lumiere-barber-runtime/static/css/styles.css")
+if _locale_css_path.is_file():
+    _locale_css = _locale_css_path.read_text(encoding="utf-8")
+    _locale_css_marker = "/* BarberDZ explicit EN-FR LTR layout v1 */"
+    if _locale_css_marker not in _locale_css:
+        _locale_css += r"""
+
+/* BarberDZ explicit EN-FR LTR layout v1 */
+html[dir="ltr"] body { direction:ltr !important; }
+html[dir="ltr"] #booking-sheet,
+html[dir="ltr"] #booking-sheet .sheet-header,
+html[dir="ltr"] #booking-sheet .sheet-body,
+html[dir="ltr"] #booking-sheet .sheet-footer,
+html[dir="ltr"] #client-modal,
+html[dir="ltr"] #client-modal .modal-header,
+html[dir="ltr"] #client-modal .modal-body {
+  direction:ltr !important;
+  text-align:left;
+}
+html[dir="ltr"] #booking-sheet .stepper {
+  direction:ltr !important;
+  flex-direction:row !important;
+  justify-content:flex-start;
+}
+html[dir="ltr"] #booking-sheet .step-chip {
+  direction:ltr !important;
+  flex-direction:row !important;
+  text-align:left !important;
+  unicode-bidi:plaintext;
+}
+html[dir="ltr"] #booking-sheet .calendar-nav,
+html[dir="ltr"] #booking-sheet .calendar-legend,
+html[dir="ltr"] #booking-sheet .footer-actions,
+html[dir="ltr"] #booking-sheet .selection-summary-bar,
+html[dir="ltr"] #booking-sheet .slots-header,
+html[dir="ltr"] #booking-sheet .ticket-row {
+  direction:ltr !important;
+  flex-direction:row !important;
+}
+html[dir="ltr"] #booking-sheet .calendar-grid,
+html[dir="ltr"] #booking-sheet .calendar-weekdays {
+  direction:ltr !important;
+}
+html[dir="ltr"] #booking-sheet .field-group,
+html[dir="ltr"] #booking-sheet .field-label,
+html[dir="ltr"] #client-modal .modal-title,
+html[dir="ltr"] #client-modal .modal-body {
+  direction:ltr !important;
+  text-align:left !important;
+}
+html[dir="ltr"] #booking-sheet input,
+html[dir="ltr"] #booking-sheet textarea,
+html[dir="ltr"] #client-modal input,
+html[dir="ltr"] #client-modal textarea {
+  direction:ltr !important;
+  text-align:left !important;
+}
+html[dir="ltr"] .brand-name-ar {
+  direction:ltr !important;
+  font-family:'Alexandria',sans-serif !important;
+  letter-spacing:.02em !important;
+}
+html[dir="ltr"] #barber-site-loader .barber-loader-wordmark,
+html[dir="ltr"] #barber-site-loader .barber-loader-caption {
+  direction:ltr !important;
+  font-family:'Alexandria',sans-serif !important;
+  letter-spacing:0 !important;
+  text-indent:0 !important;
+}
+"""
+    _locale_css_path.write_text(_locale_css, encoding="utf-8")
+
