@@ -4447,7 +4447,7 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
 
     const heading = findModalHeading();
     if (heading) {
-      setHeadingText(heading, panel ? t.registerTitle : t.loginTitle);
+      setHeadingText(heading, panel ? t.registerTitle : 'تسجيل الدخول');
       heading.classList.toggle('client-auth-title-tajawal', isArabic);
       heading.dir = isArabic ? 'rtl' : 'ltr';
     }
@@ -8124,15 +8124,15 @@ if _client_booking_app_js_path.is_file():
     _client_booking_titles = [
         (
             'els.clientModalTitle.innerHTML = `${UI_ICONS.user}<span>Client Account & Bookings</span>`;',
-            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>My reservations</span>`;',
+            'els.clientModalTitle.innerHTML = `${UI_ICONS.user}<span>تسجيل الدخول</span>`;',
         ),
         (
             'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>My Bookings (${state.myBookings.length})</span>`;',
-            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>My reservations</span>`;',
+            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>حجوزاتي</span>`;',
         ),
         (
             "els.clientModalTitle.innerHTML = '<span>My Bookings</span>';",
-            "els.clientModalTitle.innerHTML = '<span>My reservations</span>';",
+            "els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>حجوزاتي</span>`;",
         ),
     ]
     for _old_title, _new_title in _client_booking_titles:
@@ -8140,63 +8140,6 @@ if _client_booking_app_js_path.is_file():
             raise RuntimeError("Could not safely update one client bookings modal title.")
         _client_booking_app_js = _client_booking_app_js.replace(_old_title, _new_title, 1)
     _client_booking_app_js_path.write_text(_client_booking_app_js, encoding="utf-8")
-
-    _client_booking_title_guard = r"""
-(() => {
-  const title = document.getElementById('client-modal-title');
-  if (!title || title.dataset.modalTitleIsolation === 'true') return;
-
-  const enforceModalTitle = () => {
-    const key = (title.textContent || '')
-      .toLowerCase()
-      .replace(/[\s()0-9]/g, '');
-
-    const isLogin = [
-      'login',
-      'connexion',
-      'seconnecter',
-      'تسجيلالدخول',
-      'الدخول'
-    ].includes(key);
-
-    const isRegister = [
-      'createaccount',
-      'créeruncompte',
-      'creeruncompte',
-      'إنشاءحساب'
-    ].includes(key);
-
-    const label = isLogin ? 'LOGIN' : (isRegister ? 'Create Account' : 'My reservations');
-    if (title.textContent.trim() === label) {
-      title.setAttribute('aria-label', label);
-      return;
-    }
-
-    // Keep the icon supplied by the active modal state:
-    // user/login for the login view, calendar for reservations.
-    const stateIcon = title.querySelector('svg');
-    title.replaceChildren();
-    if (stateIcon) title.appendChild(stateIcon);
-
-    const labelElement = document.createElement('span');
-    labelElement.textContent = label;
-    title.appendChild(labelElement);
-    title.setAttribute('aria-label', label);
-  };
-
-  title.dataset.modalTitleIsolation = 'true';
-  enforceModalTitle();
-  new MutationObserver(enforceModalTitle).observe(title, {
-    childList: true,
-    subtree: true,
-    characterData: true
-  });
-})();
-"""
-    if "modalTitleIsolation" not in _client_booking_app_js:
-        _client_booking_app_js += "\n" + _client_booking_title_guard
-        _client_booking_app_js_path.write_text(_client_booking_app_js, encoding="utf-8")
-
 
 _client_booking_i18n_path = Path("/tmp/lumiere-barber-runtime/static/js/i18n.js")
 if _client_booking_i18n_path.is_file():
