@@ -1497,6 +1497,133 @@ _patch_barber_booking_visit_details()
 
 
 
+def _patch_booking_sheet_open_latency():
+    """Warm reservation availability in parallel so the booking sheet opens promptly after the chair sequence."""
+    import logging as _sheet_latency_logging
+
+    _logger = _sheet_latency_logging.getLogger("barber.booking-sheet-latency")
+    _app_js_path = Path("/tmp/lumiere-barber-runtime/static/js/app.js")
+    if not _app_js_path.is_file():
+        _logger.warning("Could not locate the customer booking script for availability preloading.")
+        return
+
+    _js = _app_js_path.read_text(encoding="utf-8")
+
+    _helper_marker = "const RESERVATION_AVAILABILITY_CACHE_TTL = 30000;"
+    _helper = r"""const RESERVATION_AVAILABILITY_CACHE_TTL = 30000;
+let reservationAvailabilityCache = null;
+let reservationAvailabilityFetchedAt = 0;
+let reservationAvailabilityPromise = null;
+
+// Warm all public booking settings together while the visitor is viewing the
+// chair. This does not alter the chair animation or its completion callback.
+function getReservationAvailability() {
+  const cacheIsFresh = reservationAvailabilityCache &&
+    Date.now() - reservationAvailabilityFetchedAt < RESERVATION_AVAILABILITY_CACHE_TTL;
+  if (cacheIsFresh) return Promise.resolve(reservationAvailabilityCache);
+
+  if (!reservationAvailabilityPromise) {
+    reservationAvailabilityPromise = Promise.all([
+      api.getReservationStatus(),
+      api.getReservationModes(),
+      api.getMunicipalitySettings(),
+    ]).then(([reservationStatus, visitModes, municipalityResponse]) => {
+      const availability = { reservationStatus, visitModes, municipalityResponse };
+      reservationAvailabilityCache = availability;
+      reservationAvailabilityFetchedAt = Date.now();
+      return availability;
+    }).finally(() => {
+      reservationAvailabilityPromise = null;
+    });
+  }
+
+  return reservationAvailabilityPromise;
+}"""
+
+    if _helper_marker not in _js:
+        _open_marker = "async function openBookingSheet() {"
+        if _js.count(_open_marker) != 1:
+            raise RuntimeError("Could not safely locate the booking-sheet open function.")
+        _js = _js.replace(_open_marker, _helper + "\n\n" + _open_marker, 1)
+
+    _availability_old = """  try {
+    const reservationStatus = await api.getReservationStatus();
+    if (reservationStatus.enabled === false) {
+      showReservationsPausedNotice();
+      return;
+    }
+    const visitModes = await api.getReservationModes();
+    state.reservationModes = {
+      salonEnabled: visitModes.salon_enabled !== false,
+      homeEnabled: visitModes.home_enabled !== false,
+    };
+    const municipalityResponse = await api.getMunicipalitySettings();
+    state.municipalitySettings = Object.fromEntries(
+      (municipalityResponse.municipalities || []).map((item) => [item.value, {
+        enabled: item.enabled !== false,
+        fee: Number(item.fee || 0),
+      }])
+    );
+    const currentMunicipality = state.municipalitySettings[state.visitMunicipality];
+    if (currentMunicipality && currentMunicipality.enabled === false) {
+      state.visitMunicipality = '';
+      state.visitMunicipalityLabel = '';
+    }
+  } catch (error) {
+    console.warn("Could not read reservation availability; booking API will perform the final check.", error);
+  }"""
+
+    _availability_new = """  try {
+    const { reservationStatus, visitModes, municipalityResponse } = await getReservationAvailability();
+    if (reservationStatus.enabled === false) {
+      showReservationsPausedNotice();
+      return;
+    }
+    state.reservationModes = {
+      salonEnabled: visitModes.salon_enabled !== false,
+      homeEnabled: visitModes.home_enabled !== false,
+    };
+    state.municipalitySettings = Object.fromEntries(
+      (municipalityResponse.municipalities || []).map((item) => [item.value, {
+        enabled: item.enabled !== false,
+        fee: Number(item.fee || 0),
+      }])
+    );
+    const currentMunicipality = state.municipalitySettings[state.visitMunicipality];
+    if (currentMunicipality && currentMunicipality.enabled === false) {
+      state.visitMunicipality = '';
+      state.visitMunicipalityLabel = '';
+    }
+  } catch (error) {
+    console.warn("Could not read reservation availability; booking API will perform the final check.", error);
+  }"""
+
+    if _availability_old in _js:
+        _js = _js.replace(_availability_old, _availability_new, 1)
+    elif _availability_new not in _js:
+        raise RuntimeError("Could not safely replace the sequential booking-availability requests.")
+
+    _init_old = "  initI18n();"
+    _init_new = """  initI18n();
+  // Start availability checks while the visitor views the chair, so they are
+  // usually complete before the chair's existing animation finishes.
+  void getReservationAvailability().catch((error) => {
+    console.warn("Reservation availability preloading failed; it will retry when booking opens.", error);
+  });"""
+    if "void getReservationAvailability().catch" not in _js:
+        if _js.count(_init_old) != 1:
+            raise RuntimeError("Could not safely start the booking availability preloader.")
+        _js = _js.replace(_init_old, _init_new, 1)
+
+    _app_js_path.write_text(_js, encoding="utf-8")
+    _logger.info("Preloaded reservation availability in parallel for faster booking-sheet opening.")
+
+
+_patch_booking_sheet_open_latency()
+
+
+
+
 from starlette.responses import Response as _BarberUIResponse
 
 import json as _barber_json
