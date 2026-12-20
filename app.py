@@ -4446,7 +4446,7 @@ _CLIENT_AUTH_ARABIC_FIX_SCRIPT = r"""
     }
 
     const heading = findModalHeading();
-    if (heading) {
+    if (heading && (panel || loginForm)) {
       setHeadingText(heading, panel ? t.registerTitle : 'تسجيل الدخول');
       heading.classList.toggle('client-auth-title-tajawal', isArabic);
       heading.dir = isArabic ? 'rtl' : 'ltr';
