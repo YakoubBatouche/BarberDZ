@@ -9724,6 +9724,7 @@ const SORTED_ARABIC_SOURCE_PHRASES = Object.entries(ARABIC_SOURCE_PHRASES).sort(
 
 const desktopTranslationJobs = [];
 let desktopTranslationFrame = 0;
+let desktopTranslationFrameType = 'raf';
 
 function isDesktopTranslationMode() {
   return typeof window.matchMedia === 'function' &&
@@ -9731,11 +9732,46 @@ function isDesktopTranslationMode() {
     window.matchMedia('(pointer: fine)').matches;
 }
 
+function createDesktopTranslationWalker(root) {
+  const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'CODE', 'SVG', 'CANVAS']);
+  return document.createTreeWalker(
+    root,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          return skipTags.has(node.tagName) || node.hasAttribute('data-no-translate')
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_ACCEPT;
+        }
+        const parent = node.parentElement;
+        return !parent || skipTags.has(parent.tagName) || parent.closest('[data-no-translate]')
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT;
+      }
+    }
+  );
+}
+
+function resetDesktopTranslationQueue() {
+  desktopTranslationJobs.length = 0;
+  if (desktopTranslationFrame) {
+    if (desktopTranslationFrameType === 'raf' && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(desktopTranslationFrame);
+    } else {
+      window.clearTimeout(desktopTranslationFrame);
+    }
+  }
+  desktopTranslationFrame = 0;
+}
+
 function scheduleDesktopTranslation() {
   if (desktopTranslationFrame || !desktopTranslationJobs.length) return;
   if (typeof window.requestAnimationFrame === 'function') {
+    desktopTranslationFrameType = 'raf';
     desktopTranslationFrame = window.requestAnimationFrame(processDesktopTranslationBatch);
   } else {
+    desktopTranslationFrameType = 'timeout';
     desktopTranslationFrame = window.setTimeout(processDesktopTranslationBatch, 16);
   }
 }
@@ -9750,6 +9786,11 @@ function processDesktopTranslationBatch() {
     const node = job.walker.nextNode();
 
     if (!node) {
+      if (job.needsRescan && job.root && job.root.isConnected) {
+        job.needsRescan = false;
+        job.walker = createDesktopTranslationWalker(job.root);
+        continue;
+      }
       desktopTranslationJobs.shift();
       continue;
     }
@@ -9778,32 +9819,34 @@ function queueDesktopTranslation(root = document) {
     return;
   }
 
-  const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'CODE', 'SVG', 'CANVAS']);
-  const walker = document.createTreeWalker(
-    base,
-    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
-    {
-      acceptNode(node) {
-        if (node.nodeType === Node.ELEMENT_NODE) {
-          return skipTags.has(node.tagName) || node.hasAttribute('data-no-translate')
-            ? NodeFilter.FILTER_REJECT
-            : NodeFilter.FILTER_ACCEPT;
-        }
-        const parent = node.parentElement;
-        return !parent || skipTags.has(parent.tagName) || parent.closest('[data-no-translate]')
-          ? NodeFilter.FILTER_REJECT
-          : NodeFilter.FILTER_ACCEPT;
-      }
+  // Coalesce overlapping MutationObserver additions. If a descendant changes
+  // during a scan, schedule one rescan of the already queued ancestor.
+  for (const job of desktopTranslationJobs) {
+    if (job.root === base || (job.root.contains && job.root.contains(base))) {
+      job.needsRescan = true;
+      return;
     }
-  );
+  }
 
-  desktopTranslationJobs.push({ walker });
+  // A parent scan supersedes pending scans of its descendants.
+  for (let index = desktopTranslationJobs.length - 1; index >= 0; index -= 1) {
+    const pending = desktopTranslationJobs[index];
+    if (base.contains && base.contains(pending.root)) {
+      desktopTranslationJobs.splice(index, 1);
+    }
+  }
+
+  desktopTranslationJobs.push({
+    root: base,
+    walker: createDesktopTranslationWalker(base),
+    needsRescan: false
+  });
   scheduleDesktopTranslation();
 }
 
 export function translatePage(root = document) {
-  // Keep phones/tablets on the established synchronous path. Desktop alone
-  // uses short batches so the 3D studio and browser controls remain responsive.
+  // Keep phones/tablets on the established synchronous path. Desktop jobs are
+  // cancellable and coalesced so repeated language changes cannot stack scans.
   if (!isDesktopTranslationMode()) return translatePageImmediately(root);
   queueDesktopTranslation(root);
 }"""
@@ -9811,6 +9854,14 @@ export function translatePage(root = document) {
         _locale_i18n = _locale_i18n.replace(_locale_translate_page_old, _locale_translate_page_new, 1)
     elif _locale_translate_page_new not in _locale_i18n:
         raise RuntimeError("Could not safely optimize language switching for desktop browsers.")
+
+    # A language switch supersedes any incomplete desktop scan from the prior locale.
+    _locale_switch_old = "  translatePage(document);\n  window.dispatchEvent(new CustomEvent('lumiere:localechange', { detail: { locale } }));"
+    _locale_switch_new = "  if (isDesktopTranslationMode()) resetDesktopTranslationQueue();\n  translatePage(document);\n  window.dispatchEvent(new CustomEvent('lumiere:localechange', { detail: { locale } }));"
+    if _locale_switch_old in _locale_i18n:
+        _locale_i18n = _locale_i18n.replace(_locale_switch_old, _locale_switch_new, 1)
+    elif _locale_switch_new not in _locale_i18n:
+        raise RuntimeError("Could not safely cancel stale desktop language-switch work.")
 
     _locale_i18n_path.write_text(_locale_i18n, encoding="utf-8")
 
