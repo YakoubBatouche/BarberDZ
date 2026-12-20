@@ -8144,8 +8144,7 @@ if _client_booking_app_js_path.is_file():
 _client_booking_i18n_path = Path("/tmp/lumiere-barber-runtime/static/js/i18n.js")
 if _client_booking_i18n_path.is_file():
     _client_booking_i18n = _client_booking_i18n_path.read_text(encoding="utf-8")
-    _client_booking_i18n_anchor = "  'My Bookings': ['Mes réservations', 'حجوزاتي'],
-  'My reservations': ['Mes réservations', 'حجوزاتي'],"
+    _client_booking_i18n_anchor = "  'My Bookings': ['Mes réservations', 'حجوزاتي'],"
     _client_booking_i18n_entry = _client_booking_i18n_anchor + chr(10) + "  'Reserve Your Chair': ['Réservez votre fauteuil', 'احجز كرسيك'],"
     if _client_booking_i18n_anchor not in _client_booking_i18n:
         if "'Reserve Your Chair':" not in _client_booking_i18n:
