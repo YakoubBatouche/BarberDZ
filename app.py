@@ -1055,7 +1055,7 @@ def _patch_loader_brand_header_and_language_dropdown():
             raise RuntimeError("Could not safely localize the loading screen wordmark.")
 
         _loader_caption_old = '<div class="barber-loader-caption">Preparing your studio</div>'
-        _loader_caption_new = '<div class="barber-loader-caption" lang="ar" dir="rtl">جارٍ تجهيز الاستوديو...</div>'
+        _loader_caption_new = '<div class="barber-loader-caption" lang="ar" dir="rtl">جارٍ التجهيز...</div>'
         if _loader_caption_old in _html:
             _html = _html.replace(_loader_caption_old, _loader_caption_new, 1)
         elif _loader_caption_new not in _html:
