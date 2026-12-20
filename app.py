@@ -9758,6 +9758,69 @@ html[dir="ltr"] #barber-site-loader .barber-loader-caption {
 """
 
 
+    # EN/FR-only progress circles and mirrored booking actions.
+    _locale_finish_marker = "/* BarberDZ EN-FR progress circles and action order v3 */"
+    if _locale_finish_marker not in _locale_css:
+        _locale_css += r"""
+/* BarberDZ EN-FR progress circles and action order v3 */
+html[dir="ltr"] #booking-sheet .stepper {
+  direction:ltr !important;
+  display:flex !important;
+  align-items:center !important;
+  flex-wrap:nowrap !important;
+  min-width:0;
+}
+html[dir="ltr"] #booking-sheet .step-chip {
+  display:inline-flex !important;
+  flex-direction:row !important;
+  align-items:center !important;
+  gap:7px !important;
+  min-width:0;
+  white-space:normal;
+}
+html[dir="ltr"] #booking-sheet .step-chip .step-num {
+  box-sizing:border-box !important;
+  display:inline-flex !important;
+  align-items:center !important;
+  justify-content:center !important;
+  flex:0 0 36px !important;
+  width:36px !important;
+  min-width:36px !important;
+  max-width:36px !important;
+  height:36px !important;
+  min-height:36px !important;
+  max-height:36px !important;
+  aspect-ratio:1 / 1 !important;
+  padding:0 !important;
+  line-height:1 !important;
+  border-radius:50% !important;
+  text-align:center !important;
+}
+html[dir="ltr"] #booking-sheet .footer-actions {
+  direction:ltr !important;
+  display:flex !important;
+  flex-direction:row-reverse !important;
+  justify-content:flex-start !important;
+  align-items:center !important;
+  margin-left:auto !important;
+  margin-right:0 !important;
+}
+html[dir="ltr"] #booking-sheet .footer-actions > button {
+  direction:ltr !important;
+}
+@media (min-width:680px) {
+  html[dir="ltr"] #booking-sheet .step-chip .step-num {
+    flex-basis:38px !important;
+    width:38px !important;
+    min-width:38px !important;
+    max-width:38px !important;
+    height:38px !important;
+    min-height:38px !important;
+    max-height:38px !important;
+  }
+}
+"""
+
     # Mobile-first LTR booking geometry. Keep all rules scoped to LTR pages.
     _locale_mobile_layout_marker = "/* BarberDZ EN-FR mobile calendar and footer alignment v2 */"
     if _locale_mobile_layout_marker not in _locale_css:
