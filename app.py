@@ -1619,7 +1619,7 @@ function getReservationAvailability() {
     _logger.info("Preloaded reservation availability in parallel for faster booking-sheet opening.")
 
 
-_patch_booking_sheet_open_latency()
+# Booking-sheet latency patch is invoked after all frontend runtime patches.
 
 
 
@@ -10313,3 +10313,5 @@ html[dir="ltr"] #booking-sheet .sheet-footer > *:not(.footer-actions) {
 
     _locale_css_path.write_text(_locale_css, encoding="utf-8")
 
+# Run after visit-mode and municipality frontend patches assemble the final booking flow.
+_patch_booking_sheet_open_latency()
