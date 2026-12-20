@@ -9697,7 +9697,7 @@ const SORTED_ARABIC_SOURCE_PHRASES = Object.entries(ARABIC_SOURCE_PHRASES).sort(
   while ((textNode = walker.nextNode())) translateTextNode(textNode);
   if (base.querySelectorAll) base.querySelectorAll('*').forEach(translateElementAttributes);
 }"""
-    _locale_translate_page_new = """export function translatePage(root = document) {
+    _locale_translate_page_new = """function translatePageImmediately(root = document) {
   const base = root instanceof Document ? root.documentElement : root;
   if (!base) return;
   if (base.nodeType === Node.TEXT_NODE) {
@@ -9720,6 +9720,89 @@ const SORTED_ARABIC_SOURCE_PHRASES = Object.entries(ARABIC_SOURCE_PHRASES).sort(
     base.querySelectorAll('*:not(svg):not(canvas):not(script):not(style):not(noscript):not(code)')
       .forEach(translateElementAttributes);
   }
+}
+
+const desktopTranslationJobs = [];
+let desktopTranslationFrame = 0;
+
+function isDesktopTranslationMode() {
+  return typeof window.matchMedia === 'function' &&
+    window.matchMedia('(min-width: 761px)').matches &&
+    window.matchMedia('(pointer: fine)').matches;
+}
+
+function scheduleDesktopTranslation() {
+  if (desktopTranslationFrame || !desktopTranslationJobs.length) return;
+  const schedule = window.requestAnimationFrame || ((callback) => window.setTimeout(callback, 16));
+  desktopTranslationFrame = schedule(processDesktopTranslationBatch);
+}
+
+function processDesktopTranslationBatch() {
+  desktopTranslationFrame = 0;
+  const startedAt = performance.now();
+  let processed = 0;
+
+  while (desktopTranslationJobs.length && processed < 140 && performance.now() - startedAt < 7) {
+    const job = desktopTranslationJobs[0];
+    const node = job.walker.nextNode();
+
+    if (!node) {
+      desktopTranslationJobs.shift();
+      continue;
+    }
+
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      translateElementAttributes(node);
+    } else if (node.nodeType === Node.TEXT_NODE) {
+      translateTextNode(node);
+    }
+    processed += 1;
+  }
+
+  if (desktopTranslationJobs.length) scheduleDesktopTranslation();
+}
+
+function queueDesktopTranslation(root = document) {
+  const base = root instanceof Document ? root.documentElement : root;
+  if (!base) return;
+  if (base.nodeType === Node.TEXT_NODE) {
+    translateTextNode(base);
+    return;
+  }
+
+  if (base instanceof Element) translateElementAttributes(base);
+  if (base.matches && base.matches('script, style, noscript, code, svg, canvas, [data-no-translate]')) {
+    return;
+  }
+
+  const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'CODE', 'SVG', 'CANVAS']);
+  const walker = document.createTreeWalker(
+    base,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node) {
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          return skipTags.has(node.tagName) || node.hasAttribute('data-no-translate')
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_ACCEPT;
+        }
+        const parent = node.parentElement;
+        return !parent || skipTags.has(parent.tagName) || parent.closest('[data-no-translate]')
+          ? NodeFilter.FILTER_REJECT
+          : NodeFilter.FILTER_ACCEPT;
+      }
+    }
+  );
+
+  desktopTranslationJobs.push({ walker });
+  scheduleDesktopTranslation();
+}
+
+export function translatePage(root = document) {
+  // Keep phones/tablets on the established synchronous path. Desktop alone
+  // uses short batches so the 3D studio and browser controls remain responsive.
+  if (!isDesktopTranslationMode()) return translatePageImmediately(root);
+  queueDesktopTranslation(root);
 }"""
     if _locale_translate_page_old in _locale_i18n:
         _locale_i18n = _locale_i18n.replace(_locale_translate_page_old, _locale_translate_page_new, 1)
