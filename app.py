@@ -9864,6 +9864,68 @@ html[dir="ltr"] #booking-sheet .footer-actions > button {
 }
 """
 
+    # Mobile EN/FR progress indicator: use a two-row, two-column layout to prevent collisions.
+    _locale_stepper_grid_marker = "/* BarberDZ EN-FR mobile stepper 2x2 layout v4 */"
+    if _locale_stepper_grid_marker not in _locale_css:
+        _locale_css += r"""
+/* BarberDZ EN-FR mobile stepper 2x2 layout v4 */
+@media (max-width: 679px) {
+  html[dir="ltr"] #booking-sheet #sheet-stepper,
+  html[dir="ltr"] #booking-sheet .stepper {
+    display:grid !important;
+    grid-template-columns:repeat(2,minmax(0,1fr)) !important;
+    grid-auto-flow:row !important;
+    align-items:center !important;
+    justify-content:stretch !important;
+    column-gap:14px !important;
+    row-gap:12px !important;
+    width:100% !important;
+    min-width:0 !important;
+    padding:4px 0 !important;
+    overflow:visible !important;
+  }
+  html[dir="ltr"] #booking-sheet #sheet-stepper > .step-sep,
+  html[dir="ltr"] #booking-sheet .stepper > .step-sep {
+    display:none !important;
+  }
+  html[dir="ltr"] #booking-sheet #sheet-stepper > .step-chip,
+  html[dir="ltr"] #booking-sheet .stepper > .step-chip {
+    display:flex !important;
+    flex-direction:row !important;
+    align-items:center !important;
+    justify-content:flex-start !important;
+    gap:9px !important;
+    width:100% !important;
+    min-width:0 !important;
+    max-width:100% !important;
+    margin:0 !important;
+    white-space:normal !important;
+    overflow:visible !important;
+  }
+  html[dir="ltr"] #booking-sheet .step-chip .step-num {
+    flex:0 0 36px !important;
+    width:36px !important;
+    min-width:36px !important;
+    max-width:36px !important;
+    height:36px !important;
+    min-height:36px !important;
+    max-height:36px !important;
+    aspect-ratio:1 / 1 !important;
+    border-radius:50% !important;
+  }
+  html[dir="ltr"] #booking-sheet .step-chip > span:last-child {
+    display:block !important;
+    flex:1 1 auto !important;
+    min-width:0 !important;
+    max-width:100% !important;
+    overflow-wrap:anywhere !important;
+    word-break:normal !important;
+    line-height:1.25 !important;
+    text-align:left !important;
+  }
+}
+"""
+
     # Mobile-first LTR booking geometry. Keep all rules scoped to LTR pages.
     _locale_mobile_layout_marker = "/* BarberDZ EN-FR mobile calendar and footer alignment v2 */"
     if _locale_mobile_layout_marker not in _locale_css:
