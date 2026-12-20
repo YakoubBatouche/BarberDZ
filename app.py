@@ -9733,8 +9733,11 @@ function isDesktopTranslationMode() {
 
 function scheduleDesktopTranslation() {
   if (desktopTranslationFrame || !desktopTranslationJobs.length) return;
-  const schedule = window.requestAnimationFrame || ((callback) => window.setTimeout(callback, 16));
-  desktopTranslationFrame = schedule(processDesktopTranslationBatch);
+  if (typeof window.requestAnimationFrame === 'function') {
+    desktopTranslationFrame = window.requestAnimationFrame(processDesktopTranslationBatch);
+  } else {
+    desktopTranslationFrame = window.setTimeout(processDesktopTranslationBatch, 16);
+  }
 }
 
 function processDesktopTranslationBatch() {
