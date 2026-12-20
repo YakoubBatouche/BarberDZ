@@ -6830,7 +6830,7 @@ def _patch_arabic_default_and_registration_email():
 
     _i18n = _i18n_path.read_text(encoding="utf-8")
     # Reset to Arabic on each fresh website load; the in-page selector can still switch locales.
-    _locale_default_script = "try { localStorage.setItem('lumiere_locale', 'ar'); } catch (_) {}\\n"
+    _locale_default_script = "try { localStorage.setItem('lumiere_locale', 'ar'); } catch (_) {}\n"
     if not _i18n.startswith(_locale_default_script):
         _i18n = _locale_default_script + _i18n
     _fallback_old = "    return ['en', 'fr', 'ar'].includes(stored) ? stored : 'en';"
