@@ -8124,15 +8124,15 @@ if _client_booking_app_js_path.is_file():
     _client_booking_titles = [
         (
             'els.clientModalTitle.innerHTML = `${UI_ICONS.user}<span>Client Account & Bookings</span>`;',
-            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>حجوزاتي</span>`;',
+            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>My reservations</span>`;',
         ),
         (
             'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>My Bookings (${state.myBookings.length})</span>`;',
-            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>حجوزاتي</span>`;',
+            'els.clientModalTitle.innerHTML = `${UI_ICONS.calendar}<span>My reservations</span>`;',
         ),
         (
             "els.clientModalTitle.innerHTML = '<span>My Bookings</span>';",
-            "els.clientModalTitle.innerHTML = '<span>حجوزاتي</span>';",
+            "els.clientModalTitle.innerHTML = '<span>My reservations</span>';",
         ),
     ]
     for _old_title, _new_title in _client_booking_titles:
@@ -8144,33 +8144,56 @@ if _client_booking_app_js_path.is_file():
     _client_booking_title_guard = r"""
 (() => {
   const title = document.getElementById('client-modal-title');
-  if (!title || title.dataset.bookingsTitleGuard === 'true') return;
+  if (!title || title.dataset.modalTitleIsolation === 'true') return;
 
-  const enforceBookingsTitle = () => {
-    if (title.textContent.replace(/\\s+/g, '') === 'تسجيل الدخول') {
-      title.setAttribute('aria-label', 'تسجيل الدخول');
+  const enforceModalTitle = () => {
+    const key = (title.textContent || '')
+      .toLowerCase()
+      .replace(/[\s()0-9]/g, '');
+
+    const isLogin = [
+      'login',
+      'connexion',
+      'seconnecter',
+      'تسجيلالدخول',
+      'الدخول'
+    ].includes(key);
+
+    const isRegister = [
+      'createaccount',
+      'créeruncompte',
+      'creeruncompte',
+      'إنشاءحساب'
+    ].includes(key);
+
+    const label = isLogin ? 'LOGIN' : (isRegister ? 'Create Account' : 'My reservations');
+    if (title.textContent.trim() === label) {
+      title.setAttribute('aria-label', label);
       return;
     }
 
-    const calendarIcon = title.querySelector('svg');
-    const label = document.createElement('span');
-    label.textContent = 'حجوزاتي';
+    // Keep the icon supplied by the active modal state:
+    // user/login for the login view, calendar for reservations.
+    const stateIcon = title.querySelector('svg');
     title.replaceChildren();
-    if (calendarIcon) title.appendChild(calendarIcon);
-    title.appendChild(label);
-    title.setAttribute('aria-label', 'حجوزاتي');
+    if (stateIcon) title.appendChild(stateIcon);
+
+    const labelElement = document.createElement('span');
+    labelElement.textContent = label;
+    title.appendChild(labelElement);
+    title.setAttribute('aria-label', label);
   };
 
-  title.dataset.bookingsTitleGuard = 'true';
-  enforceBookingsTitle();
-  new MutationObserver(enforceBookingsTitle).observe(title, {
+  title.dataset.modalTitleIsolation = 'true';
+  enforceModalTitle();
+  new MutationObserver(enforceModalTitle).observe(title, {
     childList: true,
     subtree: true,
     characterData: true
   });
 })();
 """
-    if "data-bookings-title-guard" not in _client_booking_app_js and "bookingsTitleGuard" not in _client_booking_app_js:
+    if "modalTitleIsolation" not in _client_booking_app_js:
         _client_booking_app_js += "\n" + _client_booking_title_guard
         _client_booking_app_js_path.write_text(_client_booking_app_js, encoding="utf-8")
 
