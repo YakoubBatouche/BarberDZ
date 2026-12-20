@@ -6829,6 +6829,10 @@ def _patch_arabic_default_and_registration_email():
         raise RuntimeError("Could not locate the language and registration assets.")
 
     _i18n = _i18n_path.read_text(encoding="utf-8")
+    # Reset to Arabic on each fresh website load; the in-page selector can still switch locales.
+    _locale_default_script = "try { localStorage.setItem('lumiere_locale', 'ar'); } catch (_) {}\\n"
+    if not _i18n.startswith(_locale_default_script):
+        _i18n = _locale_default_script + _i18n
     _fallback_old = "    return ['en', 'fr', 'ar'].includes(stored) ? stored : 'en';"
     _fallback_new = "    return ['en', 'fr', 'ar'].includes(stored) ? stored : 'ar';"
     if _fallback_old in _i18n:
@@ -9752,5 +9756,128 @@ html[dir="ltr"] #barber-site-loader .barber-loader-caption {
   text-indent:0 !important;
 }
 """
+
+
+    # Mobile-first LTR booking geometry. Keep all rules scoped to LTR pages.
+    _locale_mobile_layout_marker = "/* BarberDZ EN-FR mobile calendar and footer alignment v2 */"
+    if _locale_mobile_layout_marker not in _locale_css:
+        _locale_css += r"""
+/* BarberDZ EN-FR mobile calendar and footer alignment v2 */
+html[dir="ltr"] #booking-sheet,
+html[dir="ltr"] #booking-sheet * {
+  box-sizing: border-box;
+}
+html[dir="ltr"] #booking-sheet .calendar-card,
+html[dir="ltr"] #booking-sheet .calendar-container,
+html[dir="ltr"] #booking-sheet .calendar-wrapper {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+html[dir="ltr"] #booking-sheet #cal-grid,
+html[dir="ltr"] #booking-sheet .calendar-grid {
+  display: grid !important;
+  grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 100% !important;
+  gap: clamp(4px, 1.2vw, 9px) !important;
+  direction: ltr !important;
+}
+html[dir="ltr"] #booking-sheet .calendar-weekdays {
+  display: grid !important;
+  grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  gap: clamp(4px, 1.2vw, 9px) !important;
+  direction: ltr !important;
+}
+html[dir="ltr"] #booking-sheet #cal-grid > *,
+html[dir="ltr"] #booking-sheet .calendar-grid > *,
+html[dir="ltr"] #booking-sheet .calendar-weekdays > * {
+  min-width: 0 !important;
+  max-width: 100% !important;
+  width: auto !important;
+}
+html[dir="ltr"] #booking-sheet .cal-day {
+  min-width: 0 !important;
+  width: 100% !important;
+  padding-inline: 2px !important;
+  overflow: hidden;
+  text-align: center !important;
+}
+html[dir="ltr"] #booking-sheet .cal-day > *,
+html[dir="ltr"] #booking-sheet .calendar-weekdays > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: center !important;
+}
+html[dir="ltr"] #booking-sheet .sheet-footer {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 14px !important;
+  width: 100% !important;
+  min-width: 0 !important;
+}
+html[dir="ltr"] #booking-sheet .footer-actions {
+  display: flex !important;
+  flex-direction: row !important;
+  justify-content: flex-end !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  gap: 10px !important;
+  width: auto !important;
+  max-width: 100% !important;
+  margin-left: auto !important;
+  margin-right: 0 !important;
+  flex: 0 0 auto !important;
+}
+html[dir="ltr"] #booking-sheet .footer-actions > button {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  min-width: 112px;
+  white-space: nowrap;
+}
+html[dir="ltr"] #booking-sheet .sheet-footer > *:not(.footer-actions) {
+  min-width: 0;
+  text-align: left !important;
+}
+@media (max-width: 600px) {
+  html[dir="ltr"] #booking-sheet .calendar-card {
+    padding: 12px !important;
+  }
+  html[dir="ltr"] #booking-sheet #cal-grid,
+  html[dir="ltr"] #booking-sheet .calendar-grid,
+  html[dir="ltr"] #booking-sheet .calendar-weekdays {
+    gap: 4px !important;
+  }
+  html[dir="ltr"] #booking-sheet .cal-day {
+    min-height: 54px !important;
+    padding: 6px 1px !important;
+    border-radius: 12px !important;
+  }
+  html[dir="ltr"] #booking-sheet .cal-day .remaining-count,
+  html[dir="ltr"] #booking-sheet .cal-day .day-remaining,
+  html[dir="ltr"] #booking-sheet .cal-day small {
+    font-size: 9px !important;
+    line-height: 1.1 !important;
+  }
+  html[dir="ltr"] #booking-sheet .sheet-footer {
+    align-items: flex-end !important;
+  }
+  html[dir="ltr"] #booking-sheet .footer-actions {
+    justify-content: flex-end !important;
+    margin-left: auto !important;
+  }
+  html[dir="ltr"] #booking-sheet .footer-actions > button {
+    min-width: 0 !important;
+    padding-inline: 16px !important;
+  }
+}
+"""
+
     _locale_css_path.write_text(_locale_css, encoding="utf-8")
 
