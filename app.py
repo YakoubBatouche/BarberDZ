@@ -9617,6 +9617,8 @@ const ARABIC_SOURCE_PHRASES = Object.fromEntries(
 );
 Object.assign(ARABIC_SOURCE_PHRASES, {
   'حجوزاتي': ['Mes réservations', 'My reservations'],
+  'مغلق مؤقتًا': ['Temporairement fermé', 'Temporarily closed'],
+  'يتم تحديد رسوم الزيارة المنزلية حسب البلدية المختارة.': ['Les frais de visite à domicile sont calculés selon la commune choisie.', 'Home-visit fees are based on the selected municipality.'],
   'تسجيل الدخول': ['Se connecter', 'Log in'],
   'الحلاق حسان': ['Barbier Hacen', 'Barber Hacen'],
   'جارٍ التجهيز...': ['Préparation en cours…', 'Preparing your studio…'],
