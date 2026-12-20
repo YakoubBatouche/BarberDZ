@@ -9683,6 +9683,49 @@ const SORTED_ARABIC_SOURCE_PHRASES = Object.entries(ARABIC_SOURCE_PHRASES).sort(
         if _locale_i18n.count(_locale_set_anchor) != 1:
             raise RuntimeError("Could not safely locate document language direction handling.")
         _locale_i18n = _locale_i18n.replace(_locale_set_anchor, _locale_set_replacement, 1)
+    # Keep desktop language switching responsive by skipping non-translatable heavy subtrees.
+    _locale_translate_page_old = """export function translatePage(root = document) {
+  const base = root instanceof Document ? root.documentElement : root;
+  if (!base) return;
+  if (base.nodeType === Node.TEXT_NODE) {
+    translateTextNode(base);
+    return;
+  }
+  if (base instanceof Element) translateElementAttributes(base);
+  const walker = document.createTreeWalker(base, NodeFilter.SHOW_TEXT);
+  let textNode;
+  while ((textNode = walker.nextNode())) translateTextNode(textNode);
+  if (base.querySelectorAll) base.querySelectorAll('*').forEach(translateElementAttributes);
+}"""
+    _locale_translate_page_new = """export function translatePage(root = document) {
+  const base = root instanceof Document ? root.documentElement : root;
+  if (!base) return;
+  if (base.nodeType === Node.TEXT_NODE) {
+    translateTextNode(base);
+    return;
+  }
+  if (base instanceof Element) translateElementAttributes(base);
+  const skipText = (node) => {
+    const parent = node.parentElement;
+    return parent && parent.closest('script, style, noscript, code, svg, canvas, [data-no-translate]');
+  };
+  const walker = document.createTreeWalker(base, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return skipText(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+    }
+  });
+  let textNode;
+  while ((textNode = walker.nextNode())) translateTextNode(textNode);
+  if (base.querySelectorAll) {
+    base.querySelectorAll('*:not(svg):not(canvas):not(script):not(style):not(noscript):not(code)')
+      .forEach(translateElementAttributes);
+  }
+}"""
+    if _locale_translate_page_old in _locale_i18n:
+        _locale_i18n = _locale_i18n.replace(_locale_translate_page_old, _locale_translate_page_new, 1)
+    elif _locale_translate_page_new not in _locale_i18n:
+        raise RuntimeError("Could not safely optimize language switching for desktop browsers.")
+
     _locale_i18n_path.write_text(_locale_i18n, encoding="utf-8")
 
 
